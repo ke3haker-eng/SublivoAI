@@ -356,6 +356,7 @@ class SettingsViewModel @Inject constructor(
     fun setHighPass(enabled: Boolean) { viewModelScope.launch { settingsDataStore.updateHighPass(enabled) } }
     fun setOnlineProxyUrl(url: String) { viewModelScope.launch { settingsDataStore.updateOnlineProxyUrl(url) } }
     fun setSaveHistory(enabled: Boolean) { viewModelScope.launch { settingsDataStore.updateSaveHistory(enabled) } }
+    fun setMascotGuideSeen(seen: Boolean) { viewModelScope.launch { settingsDataStore.updateMascotGuideSeen(seen) } }
 
     fun updateStyle(style: SubtitleStyle) {
         viewModelScope.launch {

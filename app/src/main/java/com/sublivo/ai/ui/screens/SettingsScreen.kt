@@ -212,6 +212,9 @@ fun SettingsScreen(
                     Text("حفظ سجل الترجمات محلياً", modifier = Modifier.weight(1f))
                     Switch(checked = prefs.saveHistoryLocally, onCheckedChange = { viewModel.setSaveHistory(it) })
                 }
+                OutlinedButton(onClick = { viewModel.setMascotGuideSeen(false) }) {
+                    Text("إعادة الجولة التفاعلية مع سوبليفو")
+                }
                 OutlinedButton(onClick = { viewModel.clearAllHistory() }) {
                     Text("حذف جميع الجلسات المحفوظة", color = MaterialTheme.colorScheme.error)
                 }

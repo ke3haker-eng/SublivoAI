@@ -60,11 +60,18 @@ fun LanguagePacksScreen(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                SublivoMascot(mood = MascotMood.ALERT, size = 68.dp, isArabic = true)
+                val anyDownloading = packs.any { it.status == PackInstallStatus.DOWNLOADING || it.status == PackInstallStatus.VERIFYING }
+                val anyError = packs.any { !it.errorMessage.isNullOrBlank() }
+                val headerMood = when {
+                    anyError -> MascotMood.ALERT
+                    anyDownloading -> MascotMood.SCANNING
+                    else -> MascotMood.HAPPY
+                }
+                SublivoMascot(mood = headerMood, size = 68.dp, isArabic = true)
                 Column(modifier = Modifier.padding(start = 10.dp).weight(1f)) {
                     Text("حزم اللغات ونماذج الذكاء الاصطناعي", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
-                "المساحة المتاحة: ${viewModel.freeStorageMb} MB",
+                "المساحة المتاحة: \u2066${viewModel.freeStorageMb} MB\u2069",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -98,6 +105,42 @@ fun LanguagePacksScreen(
             }
         }
 
+        if (packs.isEmpty()) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (category == PackCategory.LANGUAGE_ID && query.isBlank()) {
+                            Text(
+                                "أداة كشف اللغة مدمجة تلقائياً",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                "التطبيق يحتوي مسبقاً على محرك Google ML Kit Language ID المدمج ولا يحتاج إلى تنزيل حزمة منفصلة لكشف لغة النص أو الترجمة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                "لا توجد حزم مطابقة للبحث",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "جرّب مسح نص البحث أو اختيار تبويب الكل.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         items(packs, key = { it.id }) { pack ->
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -108,7 +151,7 @@ fun LanguagePacksScreen(
                         Column(Modifier.weight(1f)) {
                             Text(pack.nameAr, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "${pack.category.labelAr} • ${pack.fileSizeMb} MB • v${pack.version}",
+                                "${pack.category.labelAr} • \u2066${pack.fileSizeMb} MB\u2069 • \u2066v${pack.version}\u2069",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -139,14 +182,26 @@ fun LanguagePacksScreen(
 
                     if (pack.status == PackInstallStatus.DOWNLOADING || pack.status == PackInstallStatus.VERIFYING) {
                         Spacer(Modifier.height(8.dp))
-                        LinearProgressIndicator(
-                            progress = { (pack.progressPercent / 100f).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Text(
-                            if (pack.status == PackInstallStatus.VERIFYING) "جاري التحقق من سلامة الملف..." else "التقدم: ${pack.progressPercent}%",
-                            style = MaterialTheme.typography.labelSmall
-                        )
+                        if (pack.isMlKitManaged) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "جاري التنزيل من Google ML Kit... قد يستغرق دقيقة حسب سرعة الإنترنت",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { (pack.progressPercent / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                if (pack.status == PackInstallStatus.VERIFYING) "جاري التحقق من سلامة الملف..." else "جاري التنزيل: ${pack.progressPercent}% (يدعم الإيقاف والاستئناف)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
 
                     if (!pack.errorMessage.isNullOrBlank()) {

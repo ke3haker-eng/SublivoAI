@@ -49,7 +49,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -228,7 +233,7 @@ fun LiveSubtitlesScreen(
 
                     val level = ((dbfs + 96f) / 96f).coerceIn(0f, 1f)
                     Text(
-                        text = if (isAr) "مستوى الصوت: ${dbfs.toInt()} dBFS" else "Audio level: ${dbfs.toInt()} dBFS",
+                        text = if (isAr) "مستوى الصوت: \u2066${dbfs.toInt()} dBFS\u2069" else "Audio level: ${dbfs.toInt()} dBFS",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -240,6 +245,11 @@ fun LiveSubtitlesScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
+                        if (notice!!.contains("AudioPlaybackCapture") || notice!!.contains("التقاط صوت")) {
+                            OutlinedButton(onClick = { viewModel.setCaptureMode(CaptureMode.MICROPHONE_FALLBACK) }) {
+                                Text(if (isAr) "التبديل لوضع الميكروفون البديل" else "Switch to Mic Fallback")
+                            }
+                        }
                     }
                 }
             }
@@ -249,7 +259,7 @@ fun LiveSubtitlesScreen(
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(14.dp)) {
                     Text(
-                        if (isAr) "مزامنة الترجمة: ${prefs.syncDelayMs} ms" else "Sync delay: ${prefs.syncDelayMs} ms",
+                        if (isAr) "مزامنة الترجمة: \u2066${prefs.syncDelayMs} ms\u2069" else "Sync delay: ${prefs.syncDelayMs} ms",
                         style = MaterialTheme.typography.labelMedium
                     )
                     Slider(
@@ -269,12 +279,15 @@ fun LiveSubtitlesScreen(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
-                    OutlinedTextField(
-                        value = testText,
-                        onValueChange = { testText = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = testText,
+                            onValueChange = { testText = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            textStyle = TextStyle(textDirection = TextDirection.Ltr)
+                        )
+                    }
                     Button(onClick = { viewModel.testQuickTranslation(testText) }) {
                         Icon(Icons.Default.Translate, contentDescription = null)
                         Spacer(Modifier.width(6.dp))

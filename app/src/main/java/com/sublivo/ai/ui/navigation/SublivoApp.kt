@@ -1,5 +1,7 @@
 package com.sublivo.ai.ui.navigation
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
@@ -28,6 +30,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.sublivo.ai.data.model.AppLanguage
+import com.sublivo.ai.ui.components.MascotCoachOverlay
 import com.sublivo.ai.ui.screens.HomeScreen
 import com.sublivo.ai.ui.screens.LanguagePacksScreen
 import com.sublivo.ai.ui.screens.LiveSubtitlesScreen
@@ -57,6 +60,7 @@ fun SublivoApp(initialRoute: String? = null, settingsViewModel: SettingsViewMode
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         SublivoTheme(themeMode = prefs.themeMode) {
+            Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
                 bottomBar = {
                     val backStack by navController.currentBackStackEntryAsState()
@@ -97,6 +101,14 @@ fun SublivoApp(initialRoute: String? = null, settingsViewModel: SettingsViewMode
                     composable(SublivoRoute.Packs.route) { LanguagePacksScreen() }
                     composable(SublivoRoute.Settings.route) { SettingsScreen() }
                 }
+            }
+            if (!prefs.mascotGuideSeen) {
+                MascotCoachOverlay(
+                    isArabic = isRtl,
+                    skin = prefs.mascotSkin,
+                    onFinish = { settingsViewModel.setMascotGuideSeen(true) }
+                )
+            }
             }
         }
     }

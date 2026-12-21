@@ -42,6 +42,7 @@ data class UserPreferences(
     val syncDelayMs: Long = 0L,
     val onlineProxyUrl: String = "",
     val saveHistoryLocally: Boolean = true,
+    val mascotGuideSeen: Boolean = false,
     val subtitleStyle: SubtitleStyle = SubtitleStyle()
 )
 
@@ -66,6 +67,7 @@ class SettingsDataStore @Inject constructor(
         val SYNC_DELAY = longPreferencesKey("sync_delay_ms")
         val ONLINE_PROXY_URL = stringPreferencesKey("online_proxy_url")
         val SAVE_HISTORY = booleanPreferencesKey("save_history")
+        val MASCOT_GUIDE_SEEN = booleanPreferencesKey("mascot_guide_seen")
         val SUBTITLE_STYLE_JSON = stringPreferencesKey("subtitle_style_json")
     }
 
@@ -90,6 +92,7 @@ class SettingsDataStore @Inject constructor(
             syncDelayMs = p[Keys.SYNC_DELAY] ?: 0L,
             onlineProxyUrl = p[Keys.ONLINE_PROXY_URL] ?: "",
             saveHistoryLocally = p[Keys.SAVE_HISTORY] ?: true,
+            mascotGuideSeen = p[Keys.MASCOT_GUIDE_SEEN] ?: false,
             subtitleStyle = style
         )
     }
@@ -109,6 +112,7 @@ class SettingsDataStore @Inject constructor(
     suspend fun updateSyncDelayMs(delayMs: Long) { context.dataStore.edit { it[Keys.SYNC_DELAY] = delayMs.coerceIn(-5000L, 5000L) } }
     suspend fun updateOnlineProxyUrl(url: String) { context.dataStore.edit { it[Keys.ONLINE_PROXY_URL] = url.trim() } }
     suspend fun updateSaveHistory(enabled: Boolean) { context.dataStore.edit { it[Keys.SAVE_HISTORY] = enabled } }
+    suspend fun updateMascotGuideSeen(seen: Boolean) { context.dataStore.edit { it[Keys.MASCOT_GUIDE_SEEN] = seen } }
     suspend fun updateSubtitleStyle(style: SubtitleStyle) {
         context.dataStore.edit { it[Keys.SUBTITLE_STYLE_JSON] = gson.toJson(style) }
     }

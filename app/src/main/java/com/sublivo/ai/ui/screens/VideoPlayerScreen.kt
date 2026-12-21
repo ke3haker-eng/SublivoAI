@@ -158,25 +158,28 @@ fun VideoPlayerScreen(
         }
 
         Text("تصدير الترجمات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            ExportFormat.entries.forEach { fmt ->
-                OutlinedButton(
-                    onClick = {
-                        viewModel.exportToFile(fmt) { file ->
-                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                            val share = Intent(Intent.ACTION_SEND).apply {
-                                type = fmt.mimeType
-                                putExtra(Intent.EXTRA_STREAM, uri)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ExportFormat.entries.chunked(2).forEach { rowItems ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                rowItems.forEach { fmt ->
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.exportToFile(fmt) { file ->
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = fmt.mimeType
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(share, "Export ${fmt.label}"))
                             }
-                            context.startActivity(Intent.createChooser(share, "Export ${fmt.label}"))
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.Share, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text(fmt.label)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(fmt.label, maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }

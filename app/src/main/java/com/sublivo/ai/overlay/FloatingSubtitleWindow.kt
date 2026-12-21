@@ -10,7 +10,9 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.HapticFeedbackConstants
 import android.view.WindowManager
+import android.view.animation.OvershootInterpolator
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -33,14 +35,19 @@ class FloatingSubtitleWindow(
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var rootView: LinearLayout? = null
+    private var headerRowView: LinearLayout? = null
     private var mascotView: ImageView? = null
     private var translatedView: TextView? = null
     private var originalView: TextView? = null
     private var noticeView: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private var lastState: OverlayState? = null
     private var isAttached = false
     private var currentLocked = false
+    private var isTextOnlyMode = false
     private var lastRenderMs = 0L
+    private var lastMascotRes = 0
+    private var lastTransText = ""
 
     @SuppressLint("ClickableViewAccessibility")
     fun attach(initialState: OverlayState) {
@@ -79,7 +86,7 @@ class FloatingSubtitleWindow(
         }
 
         // Interactive cartoon mascot buddy on the floating overlay
-        val mascotSizePx = (44 * density).roundToInt()
+        val mascotSizePx = (38 * density).roundToInt()
         val ivMascot = ImageView(context).apply {
             layoutParams = LinearLayout.LayoutParams(mascotSizePx, mascotSizePx).apply {
                 marginEnd = (6 * density).roundToInt()
@@ -89,6 +96,7 @@ class FloatingSubtitleWindow(
             contentDescription = "Sublivo mascot"
             setOnClickListener {
                 // Playful bounce tap interaction & toggles minimize/expand
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 animate().scaleX(1.2f).scaleY(1.2f).setDuration(110).withEndAction {
                     animate().scaleX(1f).scaleY(1f).setDuration(140).start()
                 }.start()
@@ -114,6 +122,11 @@ class FloatingSubtitleWindow(
                 setOnClickListener { onClick() }
             }
 
+        controls.addView(makeBtn("Text only mode", android.R.drawable.ic_menu_crop, Color.parseColor("#00D4AA")) {
+            isTextOnlyMode = !isTextOnlyMode
+            container.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            lastState?.let { render(it) }
+        })
         controls.addView(makeBtn("Hide subtitles", android.R.drawable.ic_menu_view) { onToggleHide() })
         controls.addView(makeBtn("Lock position", android.R.drawable.ic_lock_lock) { onToggleLock() })
         controls.addView(makeBtn("Minimize", android.R.drawable.ic_menu_sort_by_size) { onToggleMinimize() })
@@ -147,22 +160,39 @@ class FloatingSubtitleWindow(
         var startY = 0
         var touchX = 0f
         var touchY = 0f
+        var moved = false
+        val tapSlopPx = 10f * density
         currentLocked = initialState.isLocked
 
-        container.setOnTouchListener { _, event ->
-            if (currentLocked) return@setOnTouchListener false
+        container.setOnTouchListener { v, event ->
+            if (currentLocked && !isTextOnlyMode) return@setOnTouchListener false
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = params.x
                     startY = params.y
                     touchX = event.rawX
                     touchY = event.rawY
+                    moved = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.x = startX + (event.rawX - touchX).roundToInt()
-                    params.y = (startY + (event.rawY - touchY).roundToInt()).coerceAtLeast(0)
-                    runCatching { windowManager.updateViewLayout(container, params) }
+                    val dx = event.rawX - touchX
+                    val dy = event.rawY - touchY
+                    if (!currentLocked && (kotlin.math.abs(dx) > tapSlopPx || kotlin.math.abs(dy) > tapSlopPx)) {
+                        moved = true
+                        params.x = startX + dx.roundToInt()
+                        params.y = (startY + dy.roundToInt()).coerceAtLeast(0)
+                        runCatching { windowManager.updateViewLayout(container, params) }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved && isTextOnlyMode) {
+                        // Single quick tap on floating text restores full widget controls smoothly
+                        isTextOnlyMode = false
+                        v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        lastState?.let { render(it) }
+                    }
                     true
                 }
                 else -> false
@@ -170,6 +200,7 @@ class FloatingSubtitleWindow(
         }
 
         rootView = container
+        headerRowView = headerRow
         translatedView = tvTranslated
         originalView = tvOriginal
         noticeView = tvNotice
@@ -187,36 +218,74 @@ class FloatingSubtitleWindow(
         if (state.currentCue?.isPartial == true && now - lastRenderMs < 85L) return
         lastRenderMs = now
         val root = rootView ?: return
+        val headerRow = headerRowView ?: return
         val params = layoutParams ?: return
         val ivMascot = mascotView ?: return
         val tvTrans = translatedView ?: return
         val tvOrig = originalView ?: return
         val tvNotice = noticeView ?: return
+        lastState = state
         currentLocked = state.isLocked
         val style: SubtitleStyle = state.style
 
-        val bgAlpha = (style.backgroundOpacity.coerceIn(0f, 1f) * 255).roundToInt()
-        val baseColor = style.backgroundColorHex.toInt()
-        val argbBg = Color.argb(bgAlpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
         val density = context.resources.displayMetrics.density
         val pad = (style.paddingDp * density).roundToInt()
 
-        root.background = GradientDrawable().apply {
-            setColor(argbBg)
-            cornerRadius = style.cornerRadiusDp * density
-            setStroke((1 * density).roundToInt(), Color.argb(85, 0, 212, 170))
+        if (isTextOnlyMode && !state.isMinimized) {
+            headerRow.visibility = View.GONE
+            root.background = null
+            val thinPad = (6 * density).roundToInt()
+            root.setPadding(thinPad, thinPad / 2, thinPad, thinPad / 2)
+        } else {
+            headerRow.visibility = View.VISIBLE
+            val bgAlpha = (style.backgroundOpacity.coerceIn(0f, 1f) * 255).roundToInt()
+            val baseColor = style.backgroundColorHex.toInt()
+            val argbBg = Color.argb(bgAlpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+            root.background = GradientDrawable().apply {
+                setColor(argbBg)
+                cornerRadius = style.cornerRadiusDp * density
+                setStroke((1 * density).roundToInt(), Color.argb(75, 0, 212, 170))
+            }
+            root.setPadding(pad, (pad * 0.45f).roundToInt(), pad, (pad * 0.85f).roundToInt())
         }
-        root.setPadding(pad, (pad * 0.5f).roundToInt(), pad, pad)
 
         // Update interactive mascot mood right above other apps
         val mascotRes = when {
+            !state.statusNotice.isNullOrBlank() && state.statusNotice.contains("فشل") -> R.drawable.mascot_oops
             !state.statusNotice.isNullOrBlank() -> R.drawable.mascot_alert
-            state.isMinimized || state.isSubtitleHidden -> R.drawable.mascot_sleeping
+            state.isSubtitleHidden -> R.drawable.mascot_paused
+            state.isMinimized -> R.drawable.mascot_sleeping
             state.currentCue?.isPartial == true -> R.drawable.mascot_listening
             state.currentCue != null -> R.drawable.mascot_translating
             else -> R.drawable.mascot_happy
         }
-        ivMascot.setImageResource(mascotRes)
+        if (lastMascotRes != mascotRes) {
+            if (lastMascotRes == 0) {
+                ivMascot.setImageResource(mascotRes)
+            } else {
+                ivMascot.animate().cancel()
+                ivMascot.animate()
+                    .alpha(0.25f)
+                    .scaleX(0.82f)
+                    .scaleY(0.82f)
+                    .setDuration(110)
+                    .withEndAction {
+                        ivMascot.setImageResource(mascotRes)
+                        ivMascot.animate()
+                            .alpha(1f)
+                            .scaleX(1.12f)
+                            .scaleY(1.12f)
+                            .setDuration(160)
+                            .setInterpolator(OvershootInterpolator(2.2f))
+                            .withEndAction {
+                                ivMascot.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                            }
+                            .start()
+                    }
+                    .start()
+            }
+            lastMascotRes = mascotRes
+        }
 
         val desiredFlags = if (state.isTouchThrough) {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -248,10 +317,18 @@ class FloatingSubtitleWindow(
                 style.isItalic -> Typeface.defaultFromStyle(Typeface.ITALIC)
                 else -> Typeface.DEFAULT
             }
-            if (style.textShadowEnabled) {
-                tvTrans.setShadowLayer(4f, 0f, 2f, Color.BLACK)
+            if (style.textShadowEnabled || isTextOnlyMode) {
+                tvTrans.setShadowLayer(if (isTextOnlyMode) 8f else 4f, 0f, 2f, Color.BLACK)
+                tvOrig.setShadowLayer(if (isTextOnlyMode) 6f else 2f, 0f, 1f, Color.BLACK)
             } else {
                 tvTrans.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                tvOrig.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            }
+
+            if (transText != lastTransText) {
+                lastTransText = transText
+                tvTrans.alpha = 0.25f
+                tvTrans.animate().alpha(1f).setDuration(140).start()
             }
 
             when (style.displayMode) {
@@ -276,7 +353,7 @@ class FloatingSubtitleWindow(
             }
         }
 
-        if (!state.statusNotice.isNullOrBlank() && !state.isMinimized) {
+        if (!state.statusNotice.isNullOrBlank() && !state.isMinimized && !isTextOnlyMode) {
             tvNotice.visibility = View.VISIBLE
             tvNotice.text = state.statusNotice
         } else {

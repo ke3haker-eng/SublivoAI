@@ -30,7 +30,11 @@ class SublivoAppWidgetProvider : AppWidgetProvider() {
             )
             views.setTextViewText(
                 R.id.widget_status,
-                if (isListening) "يستمع الآن..." else "جاهز للترجمة الفورية"
+                if (isListening) "يستمع ويترجم الآن..." else "جاهز للترجمة الفورية"
+            )
+            views.setTextViewText(
+                R.id.widget_action_btn,
+                if (isListening) "فتح" else "ابدأ"
             )
 
             val launchIntent = Intent(context, MainActivity::class.java).apply {

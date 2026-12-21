@@ -1,7 +1,7 @@
 package com.sublivo.ai.ui.components
 
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -11,6 +11,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,7 +40,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -52,12 +59,18 @@ enum class MascotMood(
     LISTENING(R.drawable.mascot_listening, "أستمع بتركيز لصوت الفيديو...", "Listening closely to the audio..."),
     TRANSLATING(R.drawable.mascot_translating, "أترجم الآن بأفضل صياغة!", "Translating smoothly!"),
     SLEEPING(R.drawable.mascot_sleeping, "أخذ قسطاً من الراحة... اضغط لبدء الجلسة", "Resting... tap Start when ready"),
-    ALERT(R.drawable.mascot_alert, "أحتاج حزمة لغة لأعمل أوفلاين!", "I need a language pack to work offline!")
+    ALERT(R.drawable.mascot_alert, "أحتاج حزمة لغة لأعمل أوفلاين!", "I need a language pack to work offline!"),
+    POINTING(R.drawable.mascot_pointing, "جرّب الضغط هنا!", "Try tapping right here!"),
+    CELEBRATING(R.drawable.mascot_celebrating, "رائع! اكتملت العملية بنجاح 🎉", "Awesome! All done!"),
+    SCANNING(R.drawable.mascot_scanning, "أفحص الصوت والملفات الآن...", "Scanning audio & files..."),
+    OOPS(R.drawable.mascot_oops, "عذراً، حدثت مشكلة صغيرة! جرّب مجدداً", "Oops! Let's try that again."),
+    PAUSED(R.drawable.mascot_paused, "تم الإيقاف المؤقت — جاهز للاستئناف", "Paused — ready when you are."),
+    WELCOME(R.drawable.mascot_welcome, "مرحباً بك في سوبليفو AI!", "Welcome to Sublivo AI!")
 }
 
 /**
- * Interactive animated mascot with live audio-reactive halo glow (driven by dBFS),
- * selectable MascotSkin accent colors, mood crossfades, and tap-to-bounce feedback.
+ * Interactive animated mascot with expressive AnimatedContent pose transitions (fade + pop scale),
+ * subtle breathing tilt, live audio-reactive halo glow (dBFS), MascotSkin colors, and haptic tap feedback.
  */
 @Composable
 fun SublivoMascot(
@@ -71,16 +84,17 @@ fun SublivoMascot(
     onTap: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val haptics = LocalHapticFeedback.current
     var tapCount by remember { mutableIntStateOf(0) }
     val tapScale by animateFloatAsState(
-        targetValue = if (tapCount % 2 == 1) 1.12f else 1.0f,
+        targetValue = if (tapCount % 2 == 1) 1.14f else 1.0f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "mascotTapScale"
     )
 
     val normAudio = ((audioLevelDbfs + 70f) / 70f).coerceIn(0f, 1f)
     val glowAlpha by animateFloatAsState(
-        targetValue = (0.12f + normAudio * 0.55f).coerceIn(0.12f, 0.68f),
+        targetValue = (0.14f + normAudio * 0.56f).coerceIn(0.14f, 0.70f),
         animationSpec = tween(120),
         label = "mascotGlowAlpha"
     )
@@ -93,22 +107,30 @@ fun SublivoMascot(
     val accentColor = Color(skin.glowColorHex.toInt())
 
     val infinite = rememberInfiniteTransition(label = "mascotIdle")
+    val cycleMs = when (mood) {
+        MascotMood.LISTENING -> 650
+        MascotMood.CELEBRATING -> 520
+        MascotMood.TRANSLATING -> 900
+        MascotMood.SLEEPING -> 2200
+        else -> 1400
+    }
     val bobOffset by infinite.animateFloat(
-        initialValue = -4f,
-        targetValue = 4f,
+        initialValue = -4.5f,
+        targetValue = 4.5f,
         animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = when (mood) {
-                    MascotMood.LISTENING -> 650
-                    MascotMood.TRANSLATING -> 900
-                    MascotMood.SLEEPING -> 2200
-                    else -> 1400
-                },
-                easing = FastOutSlowInEasing
-            ),
+            animation = tween(durationMillis = cycleMs, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "mascotBob"
+    )
+    val tiltDeg by infinite.animateFloat(
+        initialValue = if (mood == MascotMood.SLEEPING) -1.5f else -2.5f,
+        targetValue = if (mood == MascotMood.SLEEPING) 1.5f else 2.5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = (cycleMs * 1.4f).toInt(), easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "mascotTilt"
     )
 
     Column(
@@ -122,7 +144,7 @@ fun SublivoMascot(
                     .padding(bottom = 6.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(1.dp, accentColor.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Text(
@@ -139,6 +161,7 @@ fun SublivoMascot(
                 .size(size)
                 .graphicsLayer {
                     translationY = bobOffset
+                    rotationZ = tiltDeg
                     scaleX = audioBoostScale * tapScale
                     scaleY = audioBoostScale * tapScale
                 }
@@ -153,11 +176,23 @@ fun SublivoMascot(
                     indication = null
                 ) {
                     tapCount++
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onTap?.invoke()
                 },
             contentAlignment = Alignment.Center
         ) {
-            Crossfade(targetState = mood, animationSpec = tween(260), label = "mascotMoodCrossfade") { m ->
+            AnimatedContent(
+                targetState = mood,
+                transitionSpec = {
+                    (fadeIn(tween(240)) + scaleIn(
+                        initialScale = 0.80f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+                    )).togetherWith(
+                        fadeOut(tween(140)) + scaleOut(targetScale = 0.88f)
+                    )
+                },
+                label = "mascotPoseTransition"
+            ) { m ->
                 Image(
                     painter = painterResource(id = m.drawableRes),
                     contentDescription = if (isArabic) m.defaultLineAr else m.defaultLineEn,

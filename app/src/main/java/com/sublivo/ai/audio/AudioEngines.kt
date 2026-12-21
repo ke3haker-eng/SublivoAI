@@ -108,7 +108,7 @@ class PlaybackCaptureEngine {
 
         if (record.state != AudioRecord.STATE_INITIALIZED) {
             record.release()
-            throw IllegalStateException("Failed to initialize AudioPlaybackCapture AudioRecord.")
+            throw IllegalStateException("تعذّر تهيئة التقاط صوت التطبيقات على هذا الجهاز/التطبيق. تأكد من منح صلاحية الميكروفون أو جرّب وضع الميكروفون (بديل).")
         }
 
         val startTime = System.currentTimeMillis()
