@@ -1,0 +1,29 @@
+name: Helper - Generate Fixed Signing Key (Run Once)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate persistent debug keystore & Base64 artifact
+        run: |
+          mkdir -p out
+          keytool -genkey -v \
+            -keystore out/sublivo-fixed-debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Sublivo AI,O=Sublivo,C=PS"
+          base64 -w 0 out/sublivo-fixed-debug.keystore > out/DEBUG_KEYSTORE_BASE64.txt
+
+      - name: Upload temporary keystore artifact (expires in 1 day)
+        uses: actions/upload-artifact@v4
+        with:
+          name: temp-signing-key-delete-after-use
+          path: out/
+          retention-days: 1
