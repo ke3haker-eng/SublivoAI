@@ -112,7 +112,7 @@ fun LanguagePacksScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (category == PackCategory.LANGUAGE_ID && query.isBlank()) {
+                        if (category == PackCategory.LANGUAGE_DETECTION && query.isBlank()) {
                             Text(
                                 "أداة كشف اللغة مدمجة تلقائياً",
                                 style = MaterialTheme.typography.titleSmall,
