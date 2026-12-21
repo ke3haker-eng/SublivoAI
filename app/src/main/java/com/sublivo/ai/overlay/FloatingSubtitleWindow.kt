@@ -1,0 +1,301 @@
+package com.sublivo.ai.overlay
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.sublivo.ai.R
+import com.sublivo.ai.data.model.SubtitleDisplayMode
+import com.sublivo.ai.data.model.SubtitleStyle
+import kotlin.math.roundToInt
+
+/**
+ * Lightweight native WindowManager floating subtitle overlay featuring the interactive
+ * Sublivo AI cartoon mascot companion right above YouTube and other Android apps.
+ */
+class FloatingSubtitleWindow(
+    private val context: Context,
+    private val onToggleMinimize: () -> Unit,
+    private val onToggleLock: () -> Unit,
+    private val onToggleHide: () -> Unit,
+    private val onClose: () -> Unit
+) {
+    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private var rootView: LinearLayout? = null
+    private var mascotView: ImageView? = null
+    private var translatedView: TextView? = null
+    private var originalView: TextView? = null
+    private var noticeView: TextView? = null
+    private var layoutParams: WindowManager.LayoutParams? = null
+    private var isAttached = false
+    private var currentLocked = false
+    private var lastRenderMs = 0L
+
+    @SuppressLint("ClickableViewAccessibility")
+    fun attach(initialState: OverlayState) {
+        if (isAttached) {
+            render(initialState)
+            return
+        }
+
+        val dm = context.resources.displayMetrics
+        val density = dm.density
+        val widthPx = (dm.widthPixels * initialState.style.widthFraction).roundToInt()
+
+        val params = WindowManager.LayoutParams(
+            widthPx,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = (dm.heightPixels * initialState.style.positionPreset.biasY).roundToInt()
+        }
+        layoutParams = params
+
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+
+        val headerRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(4, 0, 4, 4)
+        }
+
+        // Interactive cartoon mascot buddy on the floating overlay
+        val mascotSizePx = (44 * density).roundToInt()
+        val ivMascot = ImageView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(mascotSizePx, mascotSizePx).apply {
+                marginEnd = (6 * density).roundToInt()
+            }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageResource(R.drawable.mascot_happy)
+            contentDescription = "Sublivo mascot"
+            setOnClickListener {
+                // Playful bounce tap interaction & toggles minimize/expand
+                animate().scaleX(1.2f).scaleY(1.2f).setDuration(110).withEndAction {
+                    animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                }.start()
+                onToggleMinimize()
+            }
+        }
+        mascotView = ivMascot
+
+        val controls = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        fun makeBtn(desc: String, resId: Int, tint: Int = Color.WHITE, onClick: () -> Unit): ImageButton =
+            ImageButton(context).apply {
+                contentDescription = desc
+                setBackgroundColor(Color.TRANSPARENT)
+                setImageResource(resId)
+                setColorFilter(tint)
+                minimumWidth = (36 * density).roundToInt()
+                minimumHeight = (30 * density).roundToInt()
+                setOnClickListener { onClick() }
+            }
+
+        controls.addView(makeBtn("Hide subtitles", android.R.drawable.ic_menu_view) { onToggleHide() })
+        controls.addView(makeBtn("Lock position", android.R.drawable.ic_lock_lock) { onToggleLock() })
+        controls.addView(makeBtn("Minimize", android.R.drawable.ic_menu_sort_by_size) { onToggleMinimize() })
+        controls.addView(makeBtn("Close overlay", android.R.drawable.ic_menu_close_clear_cancel, Color.parseColor("#FF6B6B")) { onClose() })
+
+        headerRow.addView(ivMascot)
+        headerRow.addView(controls)
+
+        val tvTranslated = TextView(context).apply {
+            gravity = Gravity.CENTER
+            textDirection = View.TEXT_DIRECTION_ANY_RTL
+        }
+        val tvOriginal = TextView(context).apply {
+            gravity = Gravity.CENTER
+            textDirection = View.TEXT_DIRECTION_LTR
+            setPadding(0, (4 * density).roundToInt(), 0, 0)
+        }
+        val tvNotice = TextView(context).apply {
+            gravity = Gravity.CENTER
+            textSize = 11f
+            setTextColor(Color.parseColor("#FBBF24"))
+            visibility = View.GONE
+        }
+
+        container.addView(headerRow)
+        container.addView(tvTranslated)
+        container.addView(tvOriginal)
+        container.addView(tvNotice)
+
+        var startX = 0
+        var startY = 0
+        var touchX = 0f
+        var touchY = 0f
+        currentLocked = initialState.isLocked
+
+        container.setOnTouchListener { _, event ->
+            if (currentLocked) return@setOnTouchListener false
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = params.x
+                    startY = params.y
+                    touchX = event.rawX
+                    touchY = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = startX + (event.rawX - touchX).roundToInt()
+                    params.y = (startY + (event.rawY - touchY).roundToInt()).coerceAtLeast(0)
+                    runCatching { windowManager.updateViewLayout(container, params) }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        rootView = container
+        translatedView = tvTranslated
+        originalView = tvOriginal
+        noticeView = tvNotice
+
+        runCatching {
+            windowManager.addView(container, params)
+            isAttached = true
+            render(initialState)
+        }
+    }
+
+    fun render(state: OverlayState) {
+        val now = System.currentTimeMillis()
+        // Throttle rapid partial updates to ~12Hz max so WindowManager stays silky smooth at 60/120 FPS
+        if (state.currentCue?.isPartial == true && now - lastRenderMs < 85L) return
+        lastRenderMs = now
+        val root = rootView ?: return
+        val params = layoutParams ?: return
+        val ivMascot = mascotView ?: return
+        val tvTrans = translatedView ?: return
+        val tvOrig = originalView ?: return
+        val tvNotice = noticeView ?: return
+        currentLocked = state.isLocked
+        val style: SubtitleStyle = state.style
+
+        val bgAlpha = (style.backgroundOpacity.coerceIn(0f, 1f) * 255).roundToInt()
+        val baseColor = style.backgroundColorHex.toInt()
+        val argbBg = Color.argb(bgAlpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+        val density = context.resources.displayMetrics.density
+        val pad = (style.paddingDp * density).roundToInt()
+
+        root.background = GradientDrawable().apply {
+            setColor(argbBg)
+            cornerRadius = style.cornerRadiusDp * density
+            setStroke((1 * density).roundToInt(), Color.argb(85, 0, 212, 170))
+        }
+        root.setPadding(pad, (pad * 0.5f).roundToInt(), pad, pad)
+
+        // Update interactive mascot mood right above other apps
+        val mascotRes = when {
+            !state.statusNotice.isNullOrBlank() -> R.drawable.mascot_alert
+            state.isMinimized || state.isSubtitleHidden -> R.drawable.mascot_sleeping
+            state.currentCue?.isPartial == true -> R.drawable.mascot_listening
+            state.currentCue != null -> R.drawable.mascot_translating
+            else -> R.drawable.mascot_happy
+        }
+        ivMascot.setImageResource(mascotRes)
+
+        val desiredFlags = if (state.isTouchThrough) {
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        } else {
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        }
+        if (params.flags != desiredFlags) {
+            params.flags = desiredFlags
+            if (isAttached) runCatching { windowManager.updateViewLayout(root, params) }
+        }
+
+        val cue = state.currentCue
+        val hideText = state.isMinimized || state.isSubtitleHidden
+
+        if (hideText) {
+            tvTrans.visibility = View.GONE
+            tvOrig.visibility = View.GONE
+        } else {
+            val transText = cue?.translatedText?.ifBlank { cue.originalText } ?: "سوبليفو AI — جاهز أستمع معك!"
+            val origText = cue?.originalText.orEmpty()
+
+            tvTrans.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.fontSizeSp)
+            tvTrans.setTextColor(style.textColorHex.toInt())
+            tvTrans.maxLines = style.maxLines
+            tvTrans.setLineSpacing(0f, style.lineSpacingMultiplier)
+            tvTrans.typeface = when {
+                style.isBold && style.isItalic -> Typeface.defaultFromStyle(Typeface.BOLD_ITALIC)
+                style.isBold -> Typeface.DEFAULT_BOLD
+                style.isItalic -> Typeface.defaultFromStyle(Typeface.ITALIC)
+                else -> Typeface.DEFAULT
+            }
+            if (style.textShadowEnabled) {
+                tvTrans.setShadowLayer(4f, 0f, 2f, Color.BLACK)
+            } else {
+                tvTrans.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            }
+
+            when (style.displayMode) {
+                SubtitleDisplayMode.BILINGUAL -> {
+                    tvTrans.visibility = View.VISIBLE
+                    tvTrans.text = transText
+                    tvOrig.visibility = if (origText.isNotBlank() && origText != transText) View.VISIBLE else View.GONE
+                    tvOrig.text = origText
+                    tvOrig.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.originalFontSizeSp)
+                    tvOrig.setTextColor(style.originalTextColorHex.toInt())
+                }
+                SubtitleDisplayMode.TRANSLATION_ONLY -> {
+                    tvTrans.visibility = View.VISIBLE
+                    tvTrans.text = transText
+                    tvOrig.visibility = View.GONE
+                }
+                SubtitleDisplayMode.ORIGINAL_ONLY -> {
+                    tvTrans.visibility = View.VISIBLE
+                    tvTrans.text = origText.ifBlank { transText }
+                    tvOrig.visibility = View.GONE
+                }
+            }
+        }
+
+        if (!state.statusNotice.isNullOrBlank() && !state.isMinimized) {
+            tvNotice.visibility = View.VISIBLE
+            tvNotice.text = state.statusNotice
+        } else {
+            tvNotice.visibility = View.GONE
+        }
+
+        val dm = context.resources.displayMetrics
+        val targetWidth = if (state.isMinimized) WindowManager.LayoutParams.WRAP_CONTENT else (dm.widthPixels * style.widthFraction).roundToInt()
+        if (params.width != targetWidth) {
+            params.width = targetWidth
+            if (isAttached) runCatching { windowManager.updateViewLayout(root, params) }
+        }
+    }
+
+    fun detach() {
+        if (isAttached && rootView != null) {
+            runCatching { windowManager.removeView(rootView) }
+        }
+        isAttached = false
+        rootView = null
+    }
+}

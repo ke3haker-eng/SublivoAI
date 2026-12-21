@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.SublivoAI" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@color/sublivo_bg_dark</item>
+        <item name="android:navigationBarColor">@color/sublivo_bg_dark</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Theme.SublivoAI.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/sublivo_bg_dark</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.SublivoAI</item>
+    </style>
+</resources>

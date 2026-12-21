@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sublivo AI</string>
+    <string name="app_tagline">Understand Every Video.</string>
+
+    <string name="nav_home">Home</string>
+    <string name="nav_live">Live Subtitles</string>
+    <string name="nav_player">Video Player</string>
+    <string name="nav_packs">Language Packs</string>
+    <string name="nav_settings">Settings</string>
+
+    <string name="notif_channel_live">Live Subtitles &amp; Audio Capture</string>
+    <string name="notif_channel_overlay">Floating Subtitle Overlay</string>
+    <string name="notif_channel_download">Language Pack Downloads</string>
+    <string name="notif_live_title">Sublivo AI is listening</string>
+    <string name="notif_live_playback">Playback audio capture active — live subtitles running</string>
+    <string name="notif_live_mic">Microphone fallback active — listening to speakers</string>
+    <string name="notif_live_paused">Session paused</string>
+    <string name="notif_overlay_title">Floating subtitle overlay active</string>
+    <string name="notif_overlay_text">Subtitles are displayed above other apps</string>
+    <string name="notif_action_stop">Stop</string>
+    <string name="notif_action_pause">Pause</string>
+    <string name="notif_action_resume">Resume</string>
+</resources>

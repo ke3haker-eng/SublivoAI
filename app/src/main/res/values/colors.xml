@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sublivo_primary">#00D4AA</color>
+    <color name="sublivo_bg_dark">#0B0F19</color>
+    <color name="sublivo_surface_dark">#131A2B</color>
+    <color name="ic_launcher_background">#0B0F19</color>
+</resources>

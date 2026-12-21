@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="start_live"
+        android:enabled="true"
+        android:icon="@drawable/ic_notification_subtitles"
+        android:shortcutShortLabel="@string/nav_live">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.sublivo.ai"
+            android:targetClass="com.sublivo.ai.MainActivity">
+            <extra android:name="open_route" android:value="live" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_player"
+        android:enabled="true"
+        android:icon="@drawable/ic_notification_subtitles"
+        android:shortcutShortLabel="@string/nav_player">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.sublivo.ai"
+            android:targetClass="com.sublivo.ai.MainActivity">
+            <extra android:name="open_route" android:value="player" />
+        </intent>
+    </shortcut>
+</shortcuts>

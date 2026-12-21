@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">سوبليفو AI</string>
+    <string name="app_tagline">افهم كل فيديو.</string>
+
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_live">الترجمة المباشرة</string>
+    <string name="nav_player">مشغل الفيديو</string>
+    <string name="nav_packs">حزم اللغات</string>
+    <string name="nav_settings">الإعدادات</string>
+
+    <string name="notif_channel_live">الترجمة المباشرة والتقاط الصوت</string>
+    <string name="notif_channel_overlay">نافذة الترجمة العائمة</string>
+    <string name="notif_channel_download">تنزيل حزم اللغات</string>
+    <string name="notif_live_title">سوبليفو AI يستمع الآن</string>
+    <string name="notif_live_playback">التقاط صوت التطبيقات نشط — الترجمة الفورية قيد التشغيل</string>
+    <string name="notif_live_mic">وضع الميكروفون نشط — يستمع لصوت السماعات</string>
+    <string name="notif_live_paused">تم إيقاف الجلسة مؤقتاً</string>
+    <string name="notif_overlay_title">نافذة الترجمة العائمة مفعّلة</string>
+    <string name="notif_overlay_text">تظهر الترجمة الآن فوق التطبيقات الأخرى</string>
+    <string name="notif_action_stop">إيقاف</string>
+    <string name="notif_action_pause">إيقاف مؤقت</string>
+    <string name="notif_action_resume">استئناف</string>
+</resources>

@@ -1,0 +1,240 @@
+package com.sublivo.ai.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.sublivo.ai.data.model.AppLanguage
+import com.sublivo.ai.data.model.LanguageCatalog
+import com.sublivo.ai.data.model.SessionRunState
+import com.sublivo.ai.ui.components.MascotMood
+import com.sublivo.ai.ui.components.SublivoMascot
+import com.sublivo.ai.viewmodel.HomeViewModel
+
+@Composable
+fun HomeScreen(
+    onOpenLive: () -> Unit,
+    onOpenPacks: () -> Unit,
+    onOpenSettings: () -> Unit,
+    viewModel: HomeViewModel = hiltViewModel()
+) {
+    val prefs by viewModel.preferences.collectAsState()
+    val sessions by viewModel.recentSessions.collectAsState()
+    val installedCount by viewModel.installedPacksCount.collectAsState()
+    val runState by viewModel.runState.collectAsState()
+    val isAr = prefs.appLanguage == AppLanguage.ARABIC
+    val srcLang = LanguageCatalog.findByCode(prefs.sourceLang)
+    val tgtLang = LanguageCatalog.findByCode(prefs.targetLang)
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    SublivoMascot(
+                        mood = if (runState == SessionRunState.LISTENING) MascotMood.LISTENING else MascotMood.HAPPY,
+                        size = 104.dp,
+                        isArabic = isAr,
+                        showBubble = true,
+                        skin = prefs.mascotSkin
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (isAr) "سوبليفو AI" else "Sublivo AI",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (isAr) "افهم كل فيديو — ترجمة فورية فوق يوتيوب والتطبيقات" else "Understand Every Video — Live Floating Subtitles",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = onOpenLive,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Default.GraphicEq, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (runState == SessionRunState.LISTENING) {
+                                if (isAr) "الجلسة المباشرة نشطة الآن" else "Live Session Active"
+                            } else {
+                                if (isAr) "بدء الترجمة المباشرة" else "Start Live Subtitles"
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Card(
+                    modifier = Modifier.weight(1f),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(if (isAr) "اتجاه الترجمة" else "Languages", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "${if (isAr) srcLang.nameAr else srcLang.nameEn} → ${if (isAr) tgtLang.nameAr else tgtLang.nameEn}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Card(
+                    modifier = Modifier.weight(1f),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(if (isAr) "الحزم المثبّتة" else "Installed Packs", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (isAr) "$installedCount حزمة محلية" else "$installedCount offline packs",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(onClick = onOpenPacks, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Download, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isAr) "حزم اللغات" else "Packs")
+                }
+                OutlinedButton(onClick = onOpenSettings, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Tune, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isAr) "تخصيص الخط" else "Customize")
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(
+                        if (isAr) "تحليل قدرات الجهاز التلقائي" else "Device AI Tier",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    val p = viewModel.deviceProfile
+                    Text(
+                        text = if (isAr) {
+                            "الذاكرة: ${p.totalRamMb}MB • الأنوية: ${p.cpuCores} • المساحة المتاحة: ${p.freeStorageMb}MB • الوضع المقترح: ${p.recommendedMode.labelAr}"
+                        } else {
+                            "RAM: ${p.totalRamMb}MB • Cores: ${p.cpuCores} • Free: ${p.freeStorageMb}MB • Recommended: ${p.recommendedMode.labelEn}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = if (isAr) "الجلسات الأخيرة" else "Recent Sessions",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        if (sessions.isEmpty()) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.ClosedCaption, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            if (isAr) "لا توجد جلسات محفوظة بعد. ابدأ الترجمة المباشرة أو اختر فيديو من المعرض." else "No saved sessions yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(sessions.take(5), key = { it.id }) { session ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(session.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${session.sourceLang} → ${session.targetLang} • ${session.cueCount} cues",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
