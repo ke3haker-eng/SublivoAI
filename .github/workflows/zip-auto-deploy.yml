@@ -113,17 +113,37 @@ jobs:
             echo "::warning::Add DEBUG_KEYSTORE_BASE64 secret for seamless in-place APK updates."
           fi
 
-      - name: Bundle Sherpa-ONNX Android AAR (best-effort)
+      - name: Bundle Sherpa-ONNX Runtime AAR + Zipformer EN + Silero VAD
         if: steps.locate.outputs.should_build == 'true'
         run: |
-          mkdir -p app/libs
-          AAR_URL=$(curl -sSL https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest | grep -oE 'https://[^"]+sherpa-onnx-[^"]*\.aar' | head -n 1 || true)
+          mkdir -p app/libs app/src/main/assets/models/sherpa_en_streaming
+          # 1. Fetch official sherpa-onnx Android AAR (pinned fallback to latest matching asset)
+          AAR_URL=$(curl -sSL https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/v1.12.23 | grep -oE 'https://[^"]+sherpa-onnx-1\.12\.23\.aar' | head -n 1 || true)
+          if [ -z "$AAR_URL" ]; then
+            AAR_URL=$(curl -sSL https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/latest | grep -oE 'https://[^"]+sherpa-onnx-[0-9.]+\.aar' | head -n 1 || true)
+          fi
           if [ -n "$AAR_URL" ]; then
             echo "Downloading Sherpa-ONNX AAR: $AAR_URL"
-            curl -sSL -o app/libs/sherpa-onnx.aar "$AAR_URL" || echo "::warning::Could not download sherpa-onnx AAR; building with Android SpeechRecognizer fallback."
+            curl -sSL -o app/libs/sherpa-onnx.aar "$AAR_URL" || echo "::warning::Failed to download sherpa-onnx AAR."
           else
-            echo "::warning::No direct sherpa-onnx .aar asset found in latest release; building with Android SpeechRecognizer fallback."
+            echo "::warning::No sherpa-onnx .aar found; continuing with Android SpeechRecognizer."
           fi
+          # 2. Bundle Silero VAD (1.8 MB)
+          curl -sSL -o app/src/main/assets/models/silero_vad.onnx \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx" || echo "::warning::Could not bundle silero_vad.onnx"
+          # 3. Bundle Sherpa-ONNX Streaming English Zipformer (extract cleanly without tar.bz2 bloat)
+          TMP_MODEL=$(mktemp -d)
+          if curl -sSL -o "$TMP_MODEL/en.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-2023-06-26.tar.bz2"; then
+            tar -xjf "$TMP_MODEL/en.tar.bz2" -C "$TMP_MODEL"
+            EXTRACTED_DIR=$(find "$TMP_MODEL" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+            if [ -n "$EXTRACTED_DIR" ]; then
+              cp -f "$EXTRACTED_DIR"/*.onnx "$EXTRACTED_DIR"/tokens.txt app/src/main/assets/models/sherpa_en_streaming/ 2>/dev/null || true
+            fi
+          else
+            echo "::warning::Could not bundle Zipformer EN model."
+          fi
+          rm -rf "$TMP_MODEL"
+          ls -lh app/libs app/src/main/assets/models app/src/main/assets/models/sherpa_en_streaming || true
 
       - name: Build Debug APK & Run Tests
         if: steps.locate.outputs.should_build == 'true'
