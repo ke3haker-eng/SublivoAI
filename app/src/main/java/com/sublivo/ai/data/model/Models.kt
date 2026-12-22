@@ -86,6 +86,24 @@ enum class MascotSkin(val labelAr: String, val labelEn: String, val glowColorHex
     GOLD("ذهبي هادئ", "Calm Gold", 0xFFF59E0B)
 }
 
+enum class MascotDoubleTapAction(val labelAr: String, val labelEn: String) {
+    TOGGLE_MIC("تبديل المايك", "Toggle Mic"),
+    TOGGLE_TEXT_ONLY("النص فقط", "Text Only"),
+    NONE("بدون", "Off")
+}
+
+@Immutable
+data class MascotSettings(
+    val sizeScale: Float = 1.0f,
+    val edgeSnapEnabled: Boolean = true,
+    val idleBreathingEnabled: Boolean = true,
+    val liftEffectEnabled: Boolean = true,
+    val doubleTapAction: MascotDoubleTapAction = MascotDoubleTapAction.TOGGLE_MIC,
+    val bubbleTipsEnabled: Boolean = true,
+    val sleepModeEnabled: Boolean = true,
+    val rollingTextEnabled: Boolean = true
+)
+
 enum class AppThemeMode(val labelAr: String, val labelEn: String) {
     DARK("داكن", "Dark"),
     LIGHT("فاتح", "Light"),

@@ -3,6 +3,8 @@ package com.sublivo.ai.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,11 +37,14 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.sublivo.ai.BuildConfig
 import com.sublivo.ai.data.model.AppLanguage
 import com.sublivo.ai.data.model.AppThemeMode
+import com.sublivo.ai.data.model.MascotDoubleTapAction
 import com.sublivo.ai.data.model.MascotSkin
 import com.sublivo.ai.data.model.SubtitleDisplayMode
 import com.sublivo.ai.ui.components.SubtitlePreviewCard
 import com.sublivo.ai.viewmodel.SettingsViewModel
+import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
@@ -47,6 +52,7 @@ fun SettingsScreen(
     val prefs by viewModel.preferences.collectAsState()
     val presets by viewModel.presets.collectAsState()
     val style = prefs.subtitleStyle
+    val mascot = prefs.mascotSettings
     var presetName by remember { mutableStateOf("") }
     var proxyUrl by remember(prefs.onlineProxyUrl) { mutableStateOf(prefs.onlineProxyUrl) }
     val vocab by viewModel.vocabularyList.collectAsState()
@@ -78,6 +84,14 @@ fun SettingsScreen(
                     valueRange = 12f..34f
                 )
 
+                Text("عدد الأسطر المعروضة: ${style.maxLines}", style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = style.maxLines.toFloat(),
+                    onValueChange = { viewModel.updateStyle(style.copy(maxLines = it.roundToInt().coerceIn(2, 5))) },
+                    valueRange = 2f..5f,
+                    steps = 2
+                )
+
                 Text("شفافية الخلفية: ${(style.backgroundOpacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
                 Slider(
                     value = style.backgroundOpacity,
@@ -92,7 +106,7 @@ fun SettingsScreen(
                     valueRange = 0.6f..1.0f
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SubtitleDisplayMode.entries.forEach { m ->
                         FilterChip(
                             selected = style.displayMode == m,
@@ -102,10 +116,17 @@ fun SettingsScreen(
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("خط عريض (Bold)", modifier = Modifier.weight(1f))
-                    Switch(checked = style.isBold, onCheckedChange = { viewModel.updateStyle(style.copy(isBold = it)) })
-                }
+                SettingSwitchRow(
+                    label = "خط عريض (Bold)",
+                    checked = style.isBold,
+                    onCheckedChange = { viewModel.updateStyle(style.copy(isBold = it)) }
+                )
+
+                SettingSwitchRow(
+                    label = "عرض آخر الكلام تلقائياً (منع نقاط الاختصار في النهاية)",
+                    checked = mascot.rollingTextEnabled,
+                    onCheckedChange = { viewModel.updateMascotSettings(mascot.copy(rollingTextEnabled = it)) }
+                )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
@@ -130,6 +151,68 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Interactive Mascot Companion Settings
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("تخصيص وتفاعل الشخصية (سوبليفو)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+
+                Text("مظهر هالة الشخصية", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MascotSkin.entries.forEach { skin ->
+                        FilterChip(
+                            selected = prefs.mascotSkin == skin,
+                            onClick = { viewModel.setMascotSkin(skin) },
+                            label = { Text(skin.labelAr) }
+                        )
+                    }
+                }
+
+                Text("حجم الشخصية العائمة: ${(mascot.sizeScale * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+                Slider(
+                    value = mascot.sizeScale,
+                    onValueChange = { viewModel.updateMascotSettings(mascot.copy(sizeScale = it)) },
+                    valueRange = 0.75f..1.5f
+                )
+
+                Text("إجراء النقرة المزدوجة على الشخصية", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MascotDoubleTapAction.entries.forEach { action ->
+                        FilterChip(
+                            selected = mascot.doubleTapAction == action,
+                            onClick = { viewModel.updateMascotSettings(mascot.copy(doubleTapAction = action)) },
+                            label = { Text(action.labelAr) }
+                        )
+                    }
+                }
+
+                SettingSwitchRow(
+                    label = "الالتصاق المغناطيسي بالحواف عند الإفلات",
+                    checked = mascot.edgeSnapEnabled,
+                    onCheckedChange = { viewModel.updateMascotSettings(mascot.copy(edgeSnapEnabled = it)) }
+                )
+                SettingSwitchRow(
+                    label = "حركة التنفّس والطفو الهادئة",
+                    checked = mascot.idleBreathingEnabled,
+                    onCheckedChange = { viewModel.updateMascotSettings(mascot.copy(idleBreathingEnabled = it)) }
+                )
+                SettingSwitchRow(
+                    label = "تأثير «حمل الشخصية» عند الضغط والسحب",
+                    checked = mascot.liftEffectEnabled,
+                    onCheckedChange = { viewModel.updateMascotSettings(mascot.copy(liftEffectEnabled = it)) }
+                )
+                SettingSwitchRow(
+                    label = "فقاعات التلميح القصيرة فوق الشخصية",
+                    checked = mascot.bubbleTipsEnabled,
+                    onCheckedChange = { viewModel.updateMascotSettings(mascot.copy(bubbleTipsEnabled = it)) }
+                )
+                SettingSwitchRow(
+                    label = "وضع النعاس (zZz) بعد السكون الطويل",
+                    checked = mascot.sleepModeEnabled,
+                    onCheckedChange = { viewModel.updateMascotSettings(mascot.copy(sleepModeEnabled = it)) }
+                )
             }
         }
 
@@ -178,17 +261,6 @@ fun SettingsScreen(
 
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("مظهر هالة الشخصية (Mascot Skin)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MascotSkin.entries.forEach { skin ->
-                        FilterChip(selected = prefs.mascotSkin == skin, onClick = { viewModel.setMascotSkin(skin) }, label = { Text(skin.labelAr) })
-                    }
-                }
-            }
-        }
-
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("قاموس المصطلحات المخصص (${glossary.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 OutlinedTextField(value = gTerm, onValueChange = { gTerm = it }, label = { Text("الكلمة الأصلية") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(value = gPref, onValueChange = { gPref = it }, label = { Text("الترجمة المعتمدة") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -208,10 +280,11 @@ fun SettingsScreen(
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("الخصوصية والبيانات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("حفظ سجل الترجمات محلياً", modifier = Modifier.weight(1f))
-                    Switch(checked = prefs.saveHistoryLocally, onCheckedChange = { viewModel.setSaveHistory(it) })
-                }
+                SettingSwitchRow(
+                    label = "حفظ سجل الترجمات محلياً",
+                    checked = prefs.saveHistoryLocally,
+                    onCheckedChange = { viewModel.setSaveHistory(it) }
+                )
                 OutlinedButton(onClick = { viewModel.setMascotGuideSeen(false) }) {
                     Text("إعادة الجولة التفاعلية مع سوبليفو")
                 }
@@ -227,5 +300,17 @@ fun SettingsScreen(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

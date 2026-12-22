@@ -65,6 +65,8 @@ import com.sublivo.ai.data.model.RecognitionEngineType
 import com.sublivo.ai.data.model.SessionRunState
 import com.sublivo.ai.service.FloatingOverlayService
 import com.sublivo.ai.service.SubtitleForegroundService
+import com.sublivo.ai.ui.components.LanguageDirectionBar
+import com.sublivo.ai.ui.components.LanguageDirectionDialog
 import com.sublivo.ai.ui.components.MascotMood
 import com.sublivo.ai.ui.components.SublivoMascot
 import com.sublivo.ai.viewmodel.LiveSubtitleViewModel
@@ -84,6 +86,28 @@ fun LiveSubtitlesScreen(
     val isAr = prefs.appLanguage == AppLanguage.ARABIC
     val isSpeech by viewModel.isSpeechDetected.collectAsState()
     var testText by remember { mutableStateOf("Hello, welcome to this video tutorial!") }
+    var showLangDialog by remember { mutableStateOf(false) }
+    val quickSwap = {
+        val currentSrc = prefs.sourceLang
+        val currentTgt = prefs.targetLang
+        if (currentSrc == "auto") {
+            viewModel.setTargetLang(if (currentTgt == "ar") "en" else "ar")
+        } else {
+            viewModel.setSourceLang(currentTgt)
+            viewModel.setTargetLang(currentSrc)
+        }
+    }
+    if (showLangDialog) {
+        LanguageDirectionDialog(
+            sourceLangCode = prefs.sourceLang,
+            targetLangCode = prefs.targetLang,
+            isArabic = isAr,
+            onSelectSource = { viewModel.setSourceLang(it) },
+            onSelectTarget = { viewModel.setTargetLang(it) },
+            onQuickSwap = quickSwap,
+            onDismiss = { showLangDialog = false }
+        )
+    }
 
     val micPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -139,6 +163,16 @@ fun LiveSubtitlesScreen(
                     )
                 }
             }
+        }
+
+        item {
+            LanguageDirectionBar(
+                sourceLangCode = prefs.sourceLang,
+                targetLangCode = prefs.targetLang,
+                isArabic = isAr,
+                onOpenPicker = { showLangDialog = true },
+                onQuickSwap = quickSwap
+            )
         }
 
         item {

@@ -4,10 +4,12 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
-import androidx.core.content.ContextCompat
 import com.sublivo.ai.data.local.SettingsDataStore
+import com.sublivo.ai.data.model.LanguageCatalog
+import kotlinx.coroutines.flow.first
 import com.sublivo.ai.data.model.SessionRunState
 import com.sublivo.ai.overlay.FloatingSubtitleWindow
 import com.sublivo.ai.overlay.OverlayController
@@ -39,17 +41,50 @@ class FloatingOverlayService : LifecycleService() {
                 val svcIntent = Intent(this, SubtitleForegroundService::class.java).apply {
                     action = if (listening) SubtitleForegroundService.ACTION_STOP else SubtitleForegroundService.ACTION_START_MIC
                 }
-                if (listening) startService(svcIntent) else ContextCompat.startForegroundService(this, svcIntent)
+                if (listening) {
+                    startService(svcIntent)
+                    overlayController.showBubbleTip("تم إيقاف الميكروفون")
+                } else {
+                    ContextCompat.startForegroundService(this, svcIntent)
+                    overlayController.showBubbleTip("تم تشغيل الميكروفون 🎤")
+                }
+            },
+            onSwapLanguages = {
+                lifecycleScope.launch {
+                    val prefs = settingsDataStore.preferencesFlow.first()
+                    val newSrc: String
+                    val newTgt: String
+                    if (prefs.sourceLang == "auto") {
+                        newSrc = "auto"
+                        newTgt = if (prefs.targetLang == "ar") "en" else "ar"
+                    } else {
+                        newSrc = prefs.targetLang
+                        newTgt = prefs.sourceLang
+                    }
+                    settingsDataStore.updateSourceLang(newSrc)
+                    settingsDataStore.updateTargetLang(newTgt)
+                    val sName = LanguageCatalog.findByCode(newSrc).nameAr
+                    val tName = LanguageCatalog.findByCode(newTgt).nameAr
+                    overlayController.showBubbleTip("تم التبديل: $sName ← $tName")
+                }
             },
             onToggleMinimize = { overlayController.toggleMinimized() },
-            onToggleLock = { overlayController.toggleLocked() },
+            onToggleLock = {
+                overlayController.toggleLocked()
+                val locked = overlayController.state.value.isLocked
+                overlayController.showBubbleTip(if (locked) "تم قفل الموضع 🔒" else "تم فك قفل الموضع")
+            },
             onToggleHide = { overlayController.toggleSubtitleHidden() },
             onClose = { stopOverlayAndSelf() }
         )
 
         lifecycleScope.launch {
             combine(overlayController.state, settingsDataStore.preferencesFlow) { state, prefs ->
-                state.copy(style = prefs.subtitleStyle)
+                state.copy(
+                    style = prefs.subtitleStyle,
+                    mascotSkin = prefs.mascotSkin,
+                    mascotSettings = prefs.mascotSettings
+                )
             }.collect { merged ->
                 if (merged.isVisible && Settings.canDrawOverlays(this@FloatingOverlayService)) {
                     window?.attach(merged)

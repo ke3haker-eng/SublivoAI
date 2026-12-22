@@ -95,6 +95,8 @@ class SherpaOnnxEngine : SpeechRecognitionEngine {
     private var modelDir: File? = null
     private var runtimeAvailable = false
     private var initError: String? = null
+    val lastErrorMessage: String?
+        get() = initError
 
     private var recognizer: Any? = null
     private var stream: Any? = null
@@ -155,12 +157,17 @@ class SherpaOnnxEngine : SpeechRecognitionEngine {
             modelDirectory.walkTopDown().filter { it.isFile }.toList()
         } else emptyList()
 
-        val encoder = files.firstOrNull { it.name.contains("encoder") && it.name.endsWith(".onnx") }
-        val decoder = files.firstOrNull { it.name.contains("decoder") && it.name.endsWith(".onnx") }
-        val joiner = files.firstOrNull { it.name.contains("joiner") && it.name.endsWith(".onnx") }
+        fun pickOnnx(keyword: String): File? =
+            files.firstOrNull { it.name.contains(keyword) && it.name.endsWith(".int8.onnx") }
+                ?: files.firstOrNull { it.name.contains(keyword) && it.name.endsWith(".onnx") }
+
+        val encoder = pickOnnx("encoder")
+        val decoder = pickOnnx("decoder")
+        val joiner = pickOnnx("joiner")
         val tokens = files.firstOrNull { it.name == "tokens.txt" }
 
         if (!runtimeAvailable) {
+            initError = "مكتبة Sherpa-ONNX (sherpa-onnx.aar) غير مدمجة في هذه النسخة."
             modelLoaded = false
             return false
         }

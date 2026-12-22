@@ -1,6 +1,7 @@
 package com.sublivo.ai.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,17 +19,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -37,6 +43,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.sublivo.ai.data.model.AppLanguage
 import com.sublivo.ai.data.model.LanguageCatalog
 import com.sublivo.ai.data.model.SessionRunState
+import com.sublivo.ai.ui.components.LanguageDirectionDialog
 import com.sublivo.ai.ui.components.MascotMood
 import com.sublivo.ai.ui.components.SublivoMascot
 import com.sublivo.ai.viewmodel.HomeViewModel
@@ -55,6 +62,31 @@ fun HomeScreen(
     val isAr = prefs.appLanguage == AppLanguage.ARABIC
     val srcLang = LanguageCatalog.findByCode(prefs.sourceLang)
     val tgtLang = LanguageCatalog.findByCode(prefs.targetLang)
+    var showLangDialog by remember { mutableStateOf(false) }
+
+    val quickSwap = {
+        val currentSrc = prefs.sourceLang
+        val currentTgt = prefs.targetLang
+        if (currentSrc == "auto") {
+            val nextTgt = if (currentTgt == "ar") "en" else "ar"
+            viewModel.updateTargetLang(nextTgt)
+        } else {
+            viewModel.updateSourceLang(currentTgt)
+            viewModel.updateTargetLang(currentSrc)
+        }
+    }
+
+    if (showLangDialog) {
+        LanguageDirectionDialog(
+            sourceLangCode = prefs.sourceLang,
+            targetLangCode = prefs.targetLang,
+            isArabic = isAr,
+            onSelectSource = { viewModel.updateSourceLang(it) },
+            onSelectTarget = { viewModel.updateTargetLang(it) },
+            onQuickSwap = quickSwap,
+            onDismiss = { showLangDialog = false }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -116,21 +148,43 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Card(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { showLangDialog = true },
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text(if (isAr) "اتجاه الترجمة" else "Languages", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "${if (isAr) srcLang.nameAr else srcLang.nameEn} → ${if (isAr) tgtLang.nameAr else tgtLang.nameEn}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (isAr) "اتجاه الترجمة (تغيير)" else "Languages (tap)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${if (isAr) srcLang.nameAr else srcLang.nameEn} → ${if (isAr) tgtLang.nameAr else tgtLang.nameEn}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        IconButton(onClick = quickSwap) {
+                            Icon(
+                                imageVector = Icons.Default.SwapHoriz,
+                                contentDescription = if (isAr) "عكس اتجاه الترجمة" else "Swap languages",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
                 Card(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onOpenPacks() },
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(Modifier.padding(14.dp)) {

@@ -25,6 +25,7 @@ import com.sublivo.ai.data.local.GlossaryEntryEntity
 import com.sublivo.ai.data.local.VocabularyDao
 import com.sublivo.ai.data.local.VocabularyEntryEntity
 import com.sublivo.ai.data.model.LanguagePack
+import com.sublivo.ai.data.model.MascotSettings
 import com.sublivo.ai.data.model.MascotSkin
 import com.sublivo.ai.data.model.PackCategory
 import com.sublivo.ai.data.model.PackInstallStatus
@@ -59,7 +60,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -149,13 +153,22 @@ class LiveSubtitleViewModel @Inject constructor(
     }
 }
 
+data class WordCardState(
+    val word: String,
+    val translation: String = "جاري الترجمة...",
+    val sourceLang: String = "en",
+    val targetLang: String = "ar",
+    val saved: Boolean = false
+)
+
 @HiltViewModel
 class VideoPlayerViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val audioCaptureManager: AudioCaptureManager,
     private val sessionRepository: SessionRepository,
     private val settingsDataStore: SettingsDataStore,
-    private val translationCoordinator: TranslationCoordinator
+    private val translationCoordinator: TranslationCoordinator,
+    private val vocabularyDao: VocabularyDao
 ) : ViewModel() {
 
     private val _selectedVideoUri = MutableStateFlow<Uri?>(null)
@@ -237,15 +250,21 @@ class VideoPlayerViewModel @Inject constructor(
             }
             val vad = VoiceActivityDetector()
             val asr = SherpaOnnxEngine()
-            val loaded = asr.loadModel(resolveSherpaDir(prefs.sourceLang), prefs.sourceLang)
+            val loaded = withContext(Dispatchers.IO) {
+                asr.loadModel(resolveSherpaDir(prefs.sourceLang), prefs.sourceLang)
+            }
             if (!loaded) {
-                _statusMessage.value = "محرك Sherpa-ONNX غير جاهز بعد للترجمة المسبقة. يمكنك استيراد ملف SRT/VTT وترجمته فوراً أوفلاين!"
+                val reason = asr.lastErrorMessage ?: "تأكد من تثبيت نموذج Sherpa-ONNX للغة المختارة."
+                _statusMessage.value = "تعذّر بدء الترجمة المسبقة: $reason يمكنك استيراد ملف SRT/VTT وترجمته فوراً أوفلاين."
                 _isProcessing.value = false
                 return@launch
             }
             val outCues = mutableListOf<SubtitleCue>()
             runCatching {
-                audioCaptureManager.captureFromLocalVideo(context, uri).collect { chunk ->
+                withContext(Dispatchers.Default) {
+                    audioCaptureManager.captureFromLocalVideo(context, uri)
+                        .flowOn(Dispatchers.IO)
+                        .collect { chunk ->
                     _extractedFrames.value += 1
                     val processed = dsp.processFrame(chunk.pcm16)
                     val speech = vad.update(processed.isSpeechLikely)
@@ -276,12 +295,13 @@ class VideoPlayerViewModel @Inject constructor(
                         else -> Unit
                     }
                 }
+                }
                 _processProgress.value = 1f
                 _statusMessage.value = "اكتملت المزامنة المسبقة ✓ (${outCues.size} جملة متزامنة مع توقيت الفيديو بالضبط!)."
             }.onFailure { err ->
                 _statusMessage.value = "تعذّرت الترجمة المسبقة: ${err.localizedMessage}"
             }
-            asr.release()
+            withContext(Dispatchers.IO) { asr.release() }
             _isProcessing.value = false
         }
     }
@@ -296,8 +316,9 @@ class VideoPlayerViewModel @Inject constructor(
             _processProgress.value = 0f
             _statusMessage.value = "جاري قراءة ملف الترجمة وترجمته أوفلاين..."
             runCatching {
-                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    ?: error("تعذر فتح ملف الترجمة.")
+                val raw = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                } ?: error("تعذر فتح ملف الترجمة.")
                 val prefs = settingsDataStore.preferencesFlow.first()
                 val src = if (prefs.sourceLang == "auto") "en" else prefs.sourceLang
                 val parsed = SubtitleImporter.parse(raw, src, prefs.targetLang)
@@ -332,6 +353,54 @@ class VideoPlayerViewModel @Inject constructor(
             }
             _isProcessing.value = false
         }
+    }
+
+    private val _wordCard = MutableStateFlow<WordCardState?>(null)
+    val wordCard: StateFlow<WordCardState?> = _wordCard.asStateFlow()
+
+    fun lookupWord(rawWord: String) {
+        val clean = rawWord.trim().trim { !it.isLetterOrDigit() && it != '\'' && it != '-' }
+        if (clean.length < 2) return
+        _wordCard.value = WordCardState(word = clean)
+        viewModelScope.launch {
+            val prefs = settingsDataStore.preferencesFlow.first()
+            val src = if (prefs.sourceLang == "auto") "en" else prefs.sourceLang
+            val out = translationCoordinator.translate(
+                text = clean,
+                sourceLang = src,
+                targetLang = prefs.targetLang,
+                preferredEngine = prefs.translationEngine,
+                proxyUrl = prefs.onlineProxyUrl
+            )
+            _wordCard.value = WordCardState(
+                word = clean,
+                translation = out.text,
+                sourceLang = src,
+                targetLang = prefs.targetLang,
+                saved = false
+            )
+        }
+    }
+
+    fun saveWordCardToVocabulary() {
+        val card = _wordCard.value ?: return
+        viewModelScope.launch {
+            vocabularyDao.insert(
+                VocabularyEntryEntity(
+                    sourceWord = card.word,
+                    translatedWord = card.translation,
+                    sourceLang = card.sourceLang,
+                    targetLang = card.targetLang,
+                    createdAtMs = System.currentTimeMillis()
+                )
+            )
+            _wordCard.value = card.copy(saved = true)
+            _statusMessage.value = "تم حفظ الكلمة (${card.word}) في قاموسك ✓"
+        }
+    }
+
+    fun dismissWordCard() {
+        _wordCard.value = null
     }
 
     fun exportToFile(format: ExportFormat, onReady: (File) -> Unit) {
@@ -486,7 +555,18 @@ class SettingsViewModel @Inject constructor(
 
     fun setAppLanguage(lang: AppLanguage) { viewModelScope.launch { settingsDataStore.updateAppLanguage(lang) } }
     fun setThemeMode(mode: AppThemeMode) { viewModelScope.launch { settingsDataStore.updateThemeMode(mode) } }
-    fun setMascotSkin(skin: MascotSkin) { viewModelScope.launch { settingsDataStore.updateMascotSkin(skin) } }
+    fun setMascotSkin(skin: MascotSkin) {
+        viewModelScope.launch {
+            settingsDataStore.updateMascotSkin(skin)
+            overlayController.updateMascotSkin(skin)
+        }
+    }
+    fun updateMascotSettings(settings: MascotSettings) {
+        viewModelScope.launch {
+            settingsDataStore.updateMascotSettings(settings)
+            overlayController.updateMascotSettings(settings)
+        }
+    }
     val vocabularyList: StateFlow<List<VocabularyEntryEntity>> = vocabularyDao.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val glossaryList: StateFlow<List<GlossaryEntryEntity>> = glossaryDao.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     fun addVocabulary(src: String, tr: String) { if (src.isBlank() || tr.isBlank()) return; viewModelScope.launch { vocabularyDao.insert(VocabularyEntryEntity(sourceWord = src.trim(), translatedWord = tr.trim(), sourceLang = preferences.value.sourceLang, targetLang = preferences.value.targetLang, createdAtMs = System.currentTimeMillis())) } }

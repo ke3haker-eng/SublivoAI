@@ -13,6 +13,7 @@ import com.google.gson.Gson
 import com.sublivo.ai.data.model.AppLanguage
 import com.sublivo.ai.data.model.AppThemeMode
 import com.sublivo.ai.data.model.CaptureMode
+import com.sublivo.ai.data.model.MascotSettings
 import com.sublivo.ai.data.model.MascotSkin
 import com.sublivo.ai.data.model.ProcessingMode
 import com.sublivo.ai.data.model.RecognitionEngineType
@@ -30,6 +31,7 @@ data class UserPreferences(
     val appLanguage: AppLanguage = AppLanguage.ARABIC,
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val mascotSkin: MascotSkin = MascotSkin.TEAL,
+    val mascotSettings: MascotSettings = MascotSettings(),
     val sourceLang: String = "en",
     val targetLang: String = "ar",
     val captureMode: CaptureMode = CaptureMode.PLAYBACK_CAPTURE,
@@ -55,6 +57,7 @@ class SettingsDataStore @Inject constructor(
         val APP_LANG = stringPreferencesKey("app_language")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val MASCOT_SKIN = stringPreferencesKey("mascot_skin")
+        val MASCOT_SETTINGS_JSON = stringPreferencesKey("mascot_settings_json")
         val SOURCE_LANG = stringPreferencesKey("source_lang")
         val TARGET_LANG = stringPreferencesKey("target_lang")
         val CAPTURE_MODE = stringPreferencesKey("capture_mode")
@@ -76,10 +79,15 @@ class SettingsDataStore @Inject constructor(
             runCatching { gson.fromJson(it, SubtitleStyle::class.java) }.getOrNull()
         } ?: SubtitleStyle()
 
+        val mascotSettings = p[Keys.MASCOT_SETTINGS_JSON]?.let {
+            runCatching { gson.fromJson(it, MascotSettings::class.java) }.getOrNull()
+        } ?: MascotSettings()
+
         UserPreferences(
             appLanguage = p[Keys.APP_LANG]?.let { name -> runCatching { AppLanguage.valueOf(name) }.getOrNull() } ?: AppLanguage.ARABIC,
             themeMode = p[Keys.THEME_MODE]?.let { name -> runCatching { AppThemeMode.valueOf(name) }.getOrNull() } ?: AppThemeMode.DARK,
             mascotSkin = p[Keys.MASCOT_SKIN]?.let { name -> runCatching { MascotSkin.valueOf(name) }.getOrNull() } ?: MascotSkin.TEAL,
+            mascotSettings = mascotSettings,
             sourceLang = p[Keys.SOURCE_LANG] ?: "en",
             targetLang = p[Keys.TARGET_LANG] ?: "ar",
             captureMode = p[Keys.CAPTURE_MODE]?.let { name -> runCatching { CaptureMode.valueOf(name) }.getOrNull() } ?: CaptureMode.PLAYBACK_CAPTURE,
@@ -100,6 +108,10 @@ class SettingsDataStore @Inject constructor(
     suspend fun updateAppLanguage(lang: AppLanguage) { context.dataStore.edit { it[Keys.APP_LANG] = lang.name } }
     suspend fun updateThemeMode(mode: AppThemeMode) { context.dataStore.edit { it[Keys.THEME_MODE] = mode.name } }
     suspend fun updateMascotSkin(skin: MascotSkin) { context.dataStore.edit { it[Keys.MASCOT_SKIN] = skin.name } }
+    suspend fun updateMascotSettings(settings: MascotSettings) {
+        val safe = settings.copy(sizeScale = settings.sizeScale.coerceIn(0.75f, 1.5f))
+        context.dataStore.edit { it[Keys.MASCOT_SETTINGS_JSON] = gson.toJson(safe) }
+    }
     suspend fun updateSourceLang(code: String) { context.dataStore.edit { it[Keys.SOURCE_LANG] = code } }
     suspend fun updateTargetLang(code: String) { context.dataStore.edit { it[Keys.TARGET_LANG] = code } }
     suspend fun updateCaptureMode(mode: CaptureMode) { context.dataStore.edit { it[Keys.CAPTURE_MODE] = mode.name } }

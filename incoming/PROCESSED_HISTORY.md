@@ -7,3 +7,4 @@
 - **2026-12-22 05:52 UTC** — `SublivoAI-v1.4.0.zip` → `1.0.5-b6` (code `6`, sha256: `b9e565129206…`)
 - **2026-12-22 06:46 UTC** — `SublivoAI-v1.5.1.zip` → `1.5.1-b16` (code `16`, sha256: `d39e4fe840c4…`)
 - **2026-12-22 07:05 UTC** — `SublivoAI-v1.7.0.zip` → `1.7.0-b18` (code `18`, sha256: `9f6c0976dde5…`)
+- **2026-12-22 08:09 UTC** — `SublivoAI-v1.11.1.zip` → `1.11.1-b23` (code `23`, sha256: `be607ff58e3e…`)

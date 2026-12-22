@@ -1,6 +1,8 @@
 package com.sublivo.ai.overlay
 
 import androidx.compose.runtime.Immutable
+import com.sublivo.ai.data.model.MascotSettings
+import com.sublivo.ai.data.model.MascotSkin
 import com.sublivo.ai.data.model.SubtitleCue
 import com.sublivo.ai.data.model.SubtitleStyle
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +20,10 @@ data class OverlayState(
     val isSubtitleHidden: Boolean = false,
     val currentCue: SubtitleCue? = null,
     val statusNotice: String? = null,
+    val bubbleTip: String? = null,
+    val bubbleTipSeq: Long = 0L,
+    val mascotSkin: MascotSkin = MascotSkin.TEAL,
+    val mascotSettings: MascotSettings = MascotSettings(),
     val style: SubtitleStyle = SubtitleStyle()
 )
 
@@ -33,5 +39,13 @@ class OverlayController @Inject constructor() {
     fun toggleSubtitleHidden() { _state.value = _state.value.copy(isSubtitleHidden = !_state.value.isSubtitleHidden) }
     fun updateCue(cue: SubtitleCue?) { _state.value = _state.value.copy(currentCue = cue) }
     fun updateNotice(notice: String?) { _state.value = _state.value.copy(statusNotice = notice) }
+    fun showBubbleTip(message: String) {
+        if (message.isBlank()) return
+        val nextSeq = _state.value.bubbleTipSeq + 1L
+        _state.value = _state.value.copy(bubbleTip = message.trim(), bubbleTipSeq = nextSeq)
+    }
+    fun clearBubbleTip() { _state.value = _state.value.copy(bubbleTip = null) }
     fun updateStyle(style: SubtitleStyle) { _state.value = _state.value.copy(style = style) }
+    fun updateMascotSettings(settings: MascotSettings) { _state.value = _state.value.copy(mascotSettings = settings) }
+    fun updateMascotSkin(skin: MascotSkin) { _state.value = _state.value.copy(mascotSkin = skin) }
 }
