@@ -1,6 +1,17 @@
 package com.sublivo.ai.ui.screens
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -21,19 +33,28 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.sublivo.ai.BuildConfig
 import com.sublivo.ai.data.model.AppLanguage
 import com.sublivo.ai.data.model.AppThemeMode
@@ -49,6 +70,8 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val prefs by viewModel.preferences.collectAsState()
     val presets by viewModel.presets.collectAsState()
     val style = prefs.subtitleStyle
@@ -59,6 +82,38 @@ fun SettingsScreen(
     val glossary by viewModel.glossaryList.collectAsState()
     var gTerm by remember { mutableStateOf("") }
     var gPref by remember { mutableStateOf("") }
+    var vocabQuery by remember { mutableStateOf("") }
+    var revealedWordId by remember { mutableStateOf<Long?>(null) }
+
+    // Refresh permission statuses automatically whenever user returns from Android Settings
+    var permTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) permTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { permTick++ }
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { permTick++ }
+
+    val overlayGranted = remember(permTick) { Settings.canDrawOverlays(context) }
+    val micGranted = remember(permTick) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    }
+    val notifGranted = remember(permTick) {
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    }
+    val batteryIgnored = remember(permTick) {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
 
     Column(
         modifier = Modifier
@@ -69,6 +124,83 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("الإعدادات واستوديو الترجمة", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+
+        // Direct Permissions & Background Stability Center
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("الصلاحيات واستقرار الخلفية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "اضغط على أي صلاحية للانتقال مباشرة إلى شاشتها في النظام وتفعيلها.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                PermissionActionRow(
+                    title = "الظهور فوق التطبيقات الأخرى",
+                    subtitle = "مطلوبة لعرض الترجمة العائمة فوق يوتيوب",
+                    granted = overlayGranted,
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                            )
+                        }
+                    }
+                )
+                PermissionActionRow(
+                    title = "إذن الميكروفون",
+                    subtitle = "مطلوب لالتقاط الصوت بالوضع البديل",
+                    granted = micGranted,
+                    onClick = {
+                        if (!micGranted) micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        else openAppDetails(context)
+                    }
+                )
+                PermissionActionRow(
+                    title = "إذن الإشعارات",
+                    subtitle = "مطلوب لبقاء خدمة الترجمة شغّالة بالخلفية",
+                    granted = notifGranted,
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
+                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                )
+                PermissionActionRow(
+                    title = "استثناء من توفير البطارية",
+                    subtitle = "يمنع Xiaomi/Samsung من إيقاف العائمة تلقائياً",
+                    granted = batteryIgnored,
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                            )
+                        }.onFailure {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }
+                        }
+                    }
+                )
+                OutlinedButton(
+                    onClick = { openAppDetails(context) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("فتح إعدادات التطبيق الكاملة (التشغيل التلقائي)")
+                }
+            }
+        }
 
         // Live Subtitle Preview Studio
         SubtitlePreviewCard(style = style)
@@ -216,6 +348,73 @@ fun SettingsScreen(
             }
         }
 
+        // Saved Vocabulary Flashcards Manager
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("بطاقات المفردات المحفوظة (${vocab.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (vocab.isEmpty()) {
+                    Text(
+                        "انقر على أي كلمة داخل الترجمة في تبويب (فيديو) لحفظها هنا ومراجعتها كبطاقات تعليمية.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = vocabQuery,
+                        onValueChange = { vocabQuery = it },
+                        label = { Text("ابحث في مفرداتك...") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    val filtered = vocab.filter {
+                        vocabQuery.isBlank() ||
+                            it.sourceWord.contains(vocabQuery, ignoreCase = true) ||
+                            it.translatedWord.contains(vocabQuery, ignoreCase = true)
+                    }
+                    filtered.take(20).forEach { entry ->
+                        val isRevealed = revealedWordId == entry.id
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { revealedWordId = if (isRevealed) null else entry.id }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(entry.sourceWord, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        if (isRevealed) entry.translatedWord else "اضغط لإظهار المعنى",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isRevealed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(onClick = { viewModel.deleteVocabulary(entry.id) }) {
+                                    Text("حذف")
+                                }
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val text = vocab.joinToString("\n") { "${it.sourceWord} = ${it.translatedWord}" }
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            context.startActivity(Intent.createChooser(send, "تصدير مفردات سوبليفو"))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("تصدير ومشاركة كل المفردات (TXT)")
+                    }
+                }
+            }
+        }
+
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("اللغة والمظهر", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -271,9 +470,6 @@ fun SettingsScreen(
                         OutlinedButton(onClick = { viewModel.deleteGlossary(entry.id) }) { Text("حذف") }
                     }
                 }
-                if (vocab.isNotEmpty()) {
-                    Text("بطاقات المفردات المحفوظة: ${vocab.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                }
             }
         }
 
@@ -299,6 +495,39 @@ fun SettingsScreen(
             "Sublivo AI v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}) — Understand Every Video.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun PermissionActionRow(
+    title: String,
+    subtitle: String,
+    granted: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        OutlinedButton(onClick = onClick) {
+            Text(
+                text = if (granted) "مفعّلة ✓" else "تفعيل الآن",
+                color = if (granted) Color(0xFF00D4AA) else MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+private fun openAppDetails(context: Context) {
+    runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
         )
     }
 }

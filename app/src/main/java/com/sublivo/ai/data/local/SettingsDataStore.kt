@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -45,6 +46,8 @@ data class UserPreferences(
     val onlineProxyUrl: String = "",
     val saveHistoryLocally: Boolean = true,
     val mascotGuideSeen: Boolean = false,
+    val overlayLastX: Int? = null,
+    val overlayLastY: Int? = null,
     val subtitleStyle: SubtitleStyle = SubtitleStyle()
 )
 
@@ -71,6 +74,8 @@ class SettingsDataStore @Inject constructor(
         val ONLINE_PROXY_URL = stringPreferencesKey("online_proxy_url")
         val SAVE_HISTORY = booleanPreferencesKey("save_history")
         val MASCOT_GUIDE_SEEN = booleanPreferencesKey("mascot_guide_seen")
+        val OVERLAY_LAST_X = intPreferencesKey("overlay_last_x")
+        val OVERLAY_LAST_Y = intPreferencesKey("overlay_last_y")
         val SUBTITLE_STYLE_JSON = stringPreferencesKey("subtitle_style_json")
     }
 
@@ -101,6 +106,8 @@ class SettingsDataStore @Inject constructor(
             onlineProxyUrl = p[Keys.ONLINE_PROXY_URL] ?: "",
             saveHistoryLocally = p[Keys.SAVE_HISTORY] ?: true,
             mascotGuideSeen = p[Keys.MASCOT_GUIDE_SEEN] ?: false,
+            overlayLastX = p[Keys.OVERLAY_LAST_X],
+            overlayLastY = p[Keys.OVERLAY_LAST_Y],
             subtitleStyle = style
         )
     }
@@ -125,6 +132,7 @@ class SettingsDataStore @Inject constructor(
     suspend fun updateOnlineProxyUrl(url: String) { context.dataStore.edit { it[Keys.ONLINE_PROXY_URL] = url.trim() } }
     suspend fun updateSaveHistory(enabled: Boolean) { context.dataStore.edit { it[Keys.SAVE_HISTORY] = enabled } }
     suspend fun updateMascotGuideSeen(seen: Boolean) { context.dataStore.edit { it[Keys.MASCOT_GUIDE_SEEN] = seen } }
+    suspend fun updateOverlayPosition(x: Int, y: Int) { context.dataStore.edit { it[Keys.OVERLAY_LAST_X] = x; it[Keys.OVERLAY_LAST_Y] = y } }
     suspend fun updateSubtitleStyle(style: SubtitleStyle) {
         context.dataStore.edit { it[Keys.SUBTITLE_STYLE_JSON] = gson.toJson(style) }
     }

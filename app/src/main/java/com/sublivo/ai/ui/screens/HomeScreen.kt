@@ -21,7 +21,17 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
+import android.content.Intent
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import com.sublivo.ai.data.local.SubtitleSessionEntity
+import com.sublivo.ai.data.model.ExportFormat
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -62,6 +72,9 @@ fun HomeScreen(
     val isAr = prefs.appLanguage == AppLanguage.ARABIC
     val srcLang = LanguageCatalog.findByCode(prefs.sourceLang)
     val tgtLang = LanguageCatalog.findByCode(prefs.targetLang)
+    val context = LocalContext.current
+    val selectedCues by viewModel.selectedSessionCues.collectAsState()
+    var activeSession by remember { mutableStateOf<SubtitleSessionEntity?>(null) }
     var showLangDialog by remember { mutableStateOf(false) }
 
     val quickSwap = {
@@ -74,6 +87,62 @@ fun HomeScreen(
             viewModel.updateSourceLang(currentTgt)
             viewModel.updateTargetLang(currentSrc)
         }
+    }
+
+    activeSession?.let { s ->
+        AlertDialog(
+            onDismissRequest = {
+                activeSession = null
+                viewModel.clearSelectedSessionCues()
+            },
+            title = { Text(s.title, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (selectedCues.isEmpty()) {
+                        Text("لا توجد جمل محفوظة في هذه الجلسة.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        selectedCues.forEach { cue ->
+                            Text(cue.translatedText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            if (cue.originalText.isNotBlank() && cue.originalText != cue.translatedText) {
+                                Text(cue.originalText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = {
+                        viewModel.exportSession(s.id, ExportFormat.SRT) { file ->
+                            runCatching {
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/x-subrip"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(send, "مشاركة SRT"))
+                            }
+                        }
+                    }) { Text("SRT") }
+                    TextButton(onClick = {
+                        viewModel.deleteSession(s.id)
+                        activeSession = null
+                    }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    activeSession = null
+                    viewModel.clearSelectedSessionCues()
+                }) { Text("إغلاق") }
+            }
+        )
     }
 
     if (showLangDialog) {
@@ -274,10 +343,15 @@ fun HomeScreen(
                 }
             }
         } else {
-            items(sessions.take(5), key = { it.id }) { session ->
+            items(sessions.take(8), key = { it.id }) { session ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            activeSession = session
+                            viewModel.loadSessionCues(session.id)
+                        }
                 ) {
                     Column(Modifier.padding(14.dp)) {
                         Text(session.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)

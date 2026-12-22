@@ -216,9 +216,19 @@ class SherpaOnnxEngine : SpeechRecognitionEngine {
                 c.newInstance(recCfg)
             }
 
-            val createStream = recCls.getMethod("createStream")
+            val createStream0 = recCls.methods.firstOrNull {
+                it.name == "createStream" && it.parameterCount == 0
+            }
+            val createStream1 = recCls.methods.firstOrNull {
+                it.name == "createStream" && it.parameterCount == 1 && it.parameterTypes[0] == String::class.java
+            }
+            val createdStream = when {
+                createStream0 != null -> createStream0.invoke(rec)
+                createStream1 != null -> createStream1.invoke(rec, "")
+                else -> error("لم يُعثر على دالة createStream في Sherpa-ONNX")
+            }
             recognizer = rec
-            stream = createStream.invoke(rec)
+            stream = createdStream
             lastPartialText = ""
             segmentStartMs = 0L
             modelLoaded = true

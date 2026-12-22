@@ -1,6 +1,8 @@
 package com.sublivo.ai.viewmodel
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
+import kotlinx.coroutines.Job
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -92,6 +94,40 @@ class HomeViewModel @Inject constructor(
 
     fun updateSourceLang(code: String) { viewModelScope.launch { settingsDataStore.updateSourceLang(code) } }
     fun updateTargetLang(code: String) { viewModelScope.launch { settingsDataStore.updateTargetLang(code) } }
+
+    private val _selectedSessionCues = MutableStateFlow<List<SubtitleCue>>(emptyList())
+    val selectedSessionCues: StateFlow<List<SubtitleCue>> = _selectedSessionCues.asStateFlow()
+
+    fun loadSessionCues(sessionId: Long) {
+        viewModelScope.launch {
+            _selectedSessionCues.value = sessionRepository.getCuesForSession(sessionId)
+        }
+    }
+
+    fun clearSelectedSessionCues() {
+        _selectedSessionCues.value = emptyList()
+    }
+
+    fun deleteSession(sessionId: Long) {
+        viewModelScope.launch {
+            sessionRepository.deleteSession(sessionId)
+            _selectedSessionCues.value = emptyList()
+        }
+    }
+
+    fun exportSession(sessionId: Long, format: ExportFormat, onReady: (File) -> Unit) {
+        viewModelScope.launch {
+            val cues = sessionRepository.getCuesForSession(sessionId)
+            val content = SubtitleExporter.export(cues, format, SubtitleDisplayMode.BILINGUAL)
+            val file = withContext(Dispatchers.IO) {
+                val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                File(dir, "sublivo_session_${sessionId}.${format.extension}").apply {
+                    writeText(content, Charsets.UTF_8)
+                }
+            }
+            onReady(file)
+        }
+    }
 }
 
 @HiltViewModel
@@ -236,10 +272,29 @@ class VideoPlayerViewModel @Inject constructor(
      * Look-ahead Pre-Translation: extracts audio from the local video, runs offline Sherpa-ONNX
      * + ML Kit translation ahead of playback so every subtitle appears at the exact spoken second.
      */
+    private var preTranslateJob: Job? = null
+
+    fun cancelPreTranslation() {
+        preTranslateJob?.cancel()
+        preTranslateJob = null
+        _isProcessing.value = false
+        _statusMessage.value = "تم إيقاف الترجمة المسبقة."
+    }
+
+    private fun readVideoDurationMs(uri: Uri): Long {
+        return runCatching {
+            val mmr = MediaMetadataRetriever()
+            mmr.setDataSource(context, uri)
+            val dur = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            mmr.release()
+            dur
+        }.getOrDefault(0L)
+    }
+
     fun preTranslateVideo() {
         val uri = _selectedVideoUri.value ?: return
         if (_isProcessing.value) return
-        viewModelScope.launch {
+        preTranslateJob = viewModelScope.launch {
             _isProcessing.value = true
             _processProgress.value = 0f
             _extractedFrames.value = 0
@@ -259,6 +314,7 @@ class VideoPlayerViewModel @Inject constructor(
                 _isProcessing.value = false
                 return@launch
             }
+            val totalDurationMs = withContext(Dispatchers.IO) { readVideoDurationMs(uri) }
             val outCues = mutableListOf<SubtitleCue>()
             runCatching {
                 withContext(Dispatchers.Default) {
@@ -266,6 +322,9 @@ class VideoPlayerViewModel @Inject constructor(
                         .flowOn(Dispatchers.IO)
                         .collect { chunk ->
                     _extractedFrames.value += 1
+                    if (totalDurationMs > 0L) {
+                        _processProgress.value = (chunk.timestampMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 0.99f)
+                    }
                     val processed = dsp.processFrame(chunk.pcm16)
                     val speech = vad.update(processed.isSpeechLikely)
                     when (val res = asr.acceptAudioFrame(processed.normalizedSamples, chunk.timestampMs, speech)) {

@@ -509,6 +509,20 @@ fun VideoPlayerScreen(
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (isProcessing) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (progress > 0f) "التقدّم: ⁦${(progress * 100).toInt()}%⁩" else "جاري التحضير...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(onClick = { viewModel.cancelPreTranslation() }) {
+                                    Text("إيقاف")
+                                }
+                            }
                             if (progress > 0f) {
                                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                             } else {
@@ -562,10 +576,10 @@ fun VideoPlayerScreen(
                 )
             }
 
-            // Speed chips
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Speed chips (wrapped cleanly so no chip gets clipped on narrow screens)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { s ->
                     FilterChip(

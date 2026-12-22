@@ -45,6 +45,8 @@ class FloatingSubtitleWindow(
     private val onSwapLanguages: () -> Unit,
     private val onToggleMinimize: () -> Unit,
     private val onToggleLock: () -> Unit,
+    private val onToggleTouchThrough: () -> Unit,
+    private val onPositionChanged: (Int, Int) -> Unit,
     private val onToggleHide: () -> Unit,
     private val onClose: () -> Unit
 ) {
@@ -129,8 +131,8 @@ class FloatingSubtitleWindow(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            x = 0
-            y = (dm.heightPixels * initialState.style.positionPreset.biasY).roundToInt()
+            x = initialState.savedX ?: 0
+            y = (initialState.savedY ?: (dm.heightPixels * initialState.style.positionPreset.biasY).roundToInt()).coerceAtLeast(0)
         }
         layoutParams = params
         lastActivityMs = System.currentTimeMillis()
@@ -139,6 +141,8 @@ class FloatingSubtitleWindow(
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
+            clipChildren = false
+            clipToPadding = false
         }
 
         // Cute floating speech-bubble tip above the mascot/header
@@ -200,6 +204,8 @@ class FloatingSubtitleWindow(
         val headerRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(4, 0, 4, 4)
         }
 
@@ -274,8 +280,9 @@ class FloatingSubtitleWindow(
                                 .setInterpolator(OvershootInterpolator(2.6f))
                                 .start()
                         }
-                        if (mMoved && !currentLocked && settings.edgeSnapEnabled) {
-                            snapToNearestEdge(container, params)
+                        if (mMoved && !currentLocked) {
+                            if (settings.edgeSnapEnabled) snapToNearestEdge(container, params)
+                            else onPositionChanged(params.x, params.y)
                         }
                         if (!mMoved && event.actionMasked == MotionEvent.ACTION_UP) {
                             handleMascotTap(v, settings)
@@ -326,6 +333,10 @@ class FloatingSubtitleWindow(
             lastState?.let { render(it, force = true) }
         })
         controls.addView(makeBtn("Hide subtitles", android.R.drawable.ic_menu_view) { onToggleHide() })
+        controls.addView(makeBtn("Touch through", android.R.drawable.ic_menu_compass, Color.parseColor("#A78BFA")) {
+            container.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            onToggleTouchThrough()
+        })
         controls.addView(makeBtn("Lock position", android.R.drawable.ic_lock_lock) { onToggleLock() })
         controls.addView(makeBtn("Minimize", android.R.drawable.ic_menu_sort_by_size) { onToggleMinimize() })
         controls.addView(makeBtn("Close overlay", android.R.drawable.ic_menu_close_clear_cancel, Color.parseColor("#FF6B6B")) { onClose() })
@@ -394,8 +405,9 @@ class FloatingSubtitleWindow(
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (moved && !currentLocked && (lastState?.mascotSettings?.edgeSnapEnabled == true)) {
-                        snapToNearestEdge(container, params)
+                    if (moved && !currentLocked) {
+                        if (lastState?.mascotSettings?.edgeSnapEnabled == true) snapToNearestEdge(container, params)
+                        else onPositionChanged(params.x, params.y)
                     } else if (!moved && isTextOnlyMode) {
                         isTextOnlyMode = false
                         v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -466,6 +478,9 @@ class FloatingSubtitleWindow(
                 params.x = anim.animatedValue as Int
                 if (isAttached) {
                     runCatching { windowManager.updateViewLayout(container, params) }
+                }
+                if (anim.animatedFraction >= 1f) {
+                    onPositionChanged(params.x, params.y)
                 }
             }
             start()
@@ -541,7 +556,7 @@ class FloatingSubtitleWindow(
 
     fun render(state: OverlayState, force: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (!force && state.currentCue?.isPartial == true && now - lastRenderMs < 60L) return
+        if (!force && state.currentCue?.isPartial == true && now - lastRenderMs < 30L) return
         lastRenderMs = now
 
         val root = rootView ?: return
@@ -596,15 +611,18 @@ class FloatingSubtitleWindow(
         val ctrlRow = controlsRowView
 
         if (state.isMinimized) {
-            // Collapsed buddy mode: ONLY the cute mascot floats freely (no box, no buttons!)
+            // Collapsed buddy mode: ONLY the cute mascot floats freely, centered inside safe bounds (never clipped!)
             headerRow.visibility = View.VISIBLE
+            headerRow.gravity = Gravity.CENTER
             ctrlRow?.visibility = View.GONE
             root.background = null
-            val bubblePad = (4 * density).roundToInt()
+            val bubblePad = (8 * density).roundToInt()
             root.setPadding(bubblePad, bubblePad, bubblePad, bubblePad)
             val bigPx = (56 * density * scale).roundToInt()
-            if (ivMascot.layoutParams.width != bigPx) {
-                ivMascot.layoutParams = LinearLayout.LayoutParams(bigPx, bigPx)
+            if (ivMascot.layoutParams.width != bigPx || (ivMascot.layoutParams as? LinearLayout.LayoutParams)?.marginEnd != 0) {
+                ivMascot.layoutParams = LinearLayout.LayoutParams(bigPx, bigPx).apply {
+                    marginEnd = 0
+                }
             }
         } else if (isTextOnlyMode) {
             headerRow.visibility = View.GONE
@@ -614,9 +632,10 @@ class FloatingSubtitleWindow(
             root.setPadding(thinPad, thinPad / 2, thinPad, thinPad / 2)
         } else {
             headerRow.visibility = View.VISIBLE
+            headerRow.gravity = Gravity.CENTER_VERTICAL
             ctrlRow?.visibility = View.VISIBLE
             val smallPx = (38 * density * scale).roundToInt()
-            if (ivMascot.layoutParams.width != smallPx) {
+            if (ivMascot.layoutParams.width != smallPx || (ivMascot.layoutParams as? LinearLayout.LayoutParams)?.marginEnd == 0) {
                 ivMascot.layoutParams = LinearLayout.LayoutParams(smallPx, smallPx).apply {
                     marginEnd = (6 * density).roundToInt()
                 }
@@ -712,7 +731,13 @@ class FloatingSubtitleWindow(
             tvOrig.ellipsize = if (settings.rollingTextEnabled) TextUtils.TruncateAt.START else TextUtils.TruncateAt.END
 
             tvTrans.setTextSize(TypedValue.COMPLEX_UNIT_SP, style.fontSizeSp)
-            tvTrans.setTextColor(style.textColorHex.toInt())
+            // Subtle alternating tint per sentence turn so back-to-back sentences pop cleanly
+            val turnColor = if (cue != null && cue.id % 2L == 1L && style.textColorHex == 0xFFFFFFFFL) {
+                Color.parseColor("#CCFBF1")
+            } else {
+                style.textColorHex.toInt()
+            }
+            tvTrans.setTextColor(turnColor)
             tvTrans.maxLines = effectiveMaxLines
             tvTrans.setLineSpacing(0f, style.lineSpacingMultiplier)
             tvTrans.typeface = when {
@@ -765,9 +790,15 @@ class FloatingSubtitleWindow(
         }
 
         val dm = context.resources.displayMetrics
-        val targetWidth = if (state.isMinimized) WindowManager.LayoutParams.WRAP_CONTENT else (dm.widthPixels * style.widthFraction).roundToInt()
-        if (params.width != targetWidth) {
+        // Use explicit safe pixel width when minimized so scale/rotation/sleep badge NEVER clip half the mascot
+        val collapsedSafeWidth = ((56f * scale + 32f) * density).roundToInt()
+        val targetWidth = if (state.isMinimized) collapsedSafeWidth else (dm.widthPixels * style.widthFraction).roundToInt()
+        val marginPx = (6 * density).roundToInt()
+        val maxOffset = ((dm.widthPixels - targetWidth) / 2 - marginPx).coerceAtLeast(0)
+        val clampedX = params.x.coerceIn(-maxOffset, maxOffset)
+        if (params.width != targetWidth || params.x != clampedX) {
             params.width = targetWidth
+            params.x = clampedX
             if (isAttached) runCatching { windowManager.updateViewLayout(root, params) }
         }
     }

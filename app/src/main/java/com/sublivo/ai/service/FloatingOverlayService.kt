@@ -74,6 +74,13 @@ class FloatingOverlayService : LifecycleService() {
                 val locked = overlayController.state.value.isLocked
                 overlayController.showBubbleTip(if (locked) "تم قفل الموضع 🔒" else "تم فك قفل الموضع")
             },
+            onToggleTouchThrough = {
+                overlayController.toggleTouchThrough()
+                overlayController.showBubbleTip("تم تفعيل المرور باللمس (أوقفه من الإشعار أو إعادة الفتح)")
+            },
+            onPositionChanged = { x, y ->
+                lifecycleScope.launch { settingsDataStore.updateOverlayPosition(x, y) }
+            },
             onToggleHide = { overlayController.toggleSubtitleHidden() },
             onClose = { stopOverlayAndSelf() }
         )
@@ -83,7 +90,9 @@ class FloatingOverlayService : LifecycleService() {
                 state.copy(
                     style = prefs.subtitleStyle,
                     mascotSkin = prefs.mascotSkin,
-                    mascotSettings = prefs.mascotSettings
+                    mascotSettings = prefs.mascotSettings,
+                    savedX = prefs.overlayLastX,
+                    savedY = prefs.overlayLastY
                 )
             }.collect { merged ->
                 if (merged.isVisible && Settings.canDrawOverlays(this@FloatingOverlayService)) {

@@ -24,6 +24,8 @@ data class OverlayState(
     val bubbleTipSeq: Long = 0L,
     val mascotSkin: MascotSkin = MascotSkin.TEAL,
     val mascotSettings: MascotSettings = MascotSettings(),
+    val savedX: Int? = null,
+    val savedY: Int? = null,
     val style: SubtitleStyle = SubtitleStyle()
 )
 
