@@ -76,7 +76,7 @@ class DownloadWorker @AssistedInject constructor(
 
                 FileOutputStream(tempFile, isResume).use { fos ->
                     body.byteStream().use { input ->
-                        val buf = ByteArray(16 * 1024)
+                        val buf = ByteArray(64 * 1024)
                         var read = input.read(buf)
                         while (read >= 0) {
                             if (isStopped) {
@@ -116,7 +116,19 @@ class DownloadWorker @AssistedInject constructor(
             }
 
             val installPath = if (finalFile.name.endsWith(".tar.bz2")) {
-                extractTarBz2(finalFile, targetDir)
+                packRepository.updatePackState(packId, PackInstallStatus.VERIFYING, 99, error = "جاري فك ضغط الحزمة وتجهيزها...")
+                val extracted = runCatching { extractTarBz2(finalFile, targetDir) }
+                if (extracted.isFailure) {
+                    packRepository.updatePackState(
+                        packId,
+                        PackInstallStatus.FAILED,
+                        0,
+                        error = "فشل فك ضغط الحزمة: ${extracted.exceptionOrNull()?.localizedMessage ?: "خطأ غير معروف"}"
+                    )
+                    return Result.failure()
+                }
+                // Free storage space after successful extraction
+                runCatching { finalFile.delete() }
                 targetDir.absolutePath
             } else {
                 finalFile.absolutePath

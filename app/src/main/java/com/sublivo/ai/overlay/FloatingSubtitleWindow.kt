@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -28,6 +29,7 @@ import kotlin.math.roundToInt
  */
 class FloatingSubtitleWindow(
     private val context: Context,
+    private val onToggleMic: () -> Unit,
     private val onToggleMinimize: () -> Unit,
     private val onToggleLock: () -> Unit,
     private val onToggleHide: () -> Unit,
@@ -37,6 +39,7 @@ class FloatingSubtitleWindow(
     private var rootView: LinearLayout? = null
     private var headerRowView: LinearLayout? = null
     private var mascotView: ImageView? = null
+    private var micButtonView: ImageButton? = null
     private var translatedView: TextView? = null
     private var originalView: TextView? = null
     private var noticeView: TextView? = null
@@ -122,6 +125,12 @@ class FloatingSubtitleWindow(
                 setOnClickListener { onClick() }
             }
 
+        val micBtn = makeBtn("Toggle Microphone", android.R.drawable.ic_btn_speak_now, Color.parseColor("#00D4AA")) {
+            container.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            onToggleMic()
+        }
+        micButtonView = micBtn
+        controls.addView(micBtn)
         controls.addView(makeBtn("Text only mode", android.R.drawable.ic_menu_crop, Color.parseColor("#00D4AA")) {
             isTextOnlyMode = !isTextOnlyMode
             container.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -138,11 +147,15 @@ class FloatingSubtitleWindow(
         val tvTranslated = TextView(context).apply {
             gravity = Gravity.CENTER
             textDirection = View.TEXT_DIRECTION_ANY_RTL
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding((6 * density).roundToInt(), 0, (6 * density).roundToInt(), 0)
         }
         val tvOriginal = TextView(context).apply {
             gravity = Gravity.CENTER
             textDirection = View.TEXT_DIRECTION_LTR
-            setPadding(0, (4 * density).roundToInt(), 0, 0)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding((6 * density).roundToInt(), (3 * density).roundToInt(), (6 * density).roundToInt(), 0)
         }
         val tvNotice = TextView(context).apply {
             gravity = Gravity.CENTER
@@ -215,7 +228,7 @@ class FloatingSubtitleWindow(
     fun render(state: OverlayState) {
         val now = System.currentTimeMillis()
         // Throttle rapid partial updates to ~12Hz max so WindowManager stays silky smooth at 60/120 FPS
-        if (state.currentCue?.isPartial == true && now - lastRenderMs < 85L) return
+        if (state.currentCue?.isPartial == true && now - lastRenderMs < 60L) return
         lastRenderMs = now
         val root = rootView ?: return
         val headerRow = headerRowView ?: return
@@ -226,6 +239,8 @@ class FloatingSubtitleWindow(
         val tvNotice = noticeView ?: return
         lastState = state
         currentLocked = state.isLocked
+        val isMicActive = com.sublivo.ai.service.SubtitleForegroundService.runState.value == com.sublivo.ai.data.model.SessionRunState.LISTENING
+        micButtonView?.setColorFilter(if (isMicActive) Color.parseColor("#00D4AA") else Color.parseColor("#94A3B8"))
         val style: SubtitleStyle = state.style
 
         val density = context.resources.displayMetrics.density

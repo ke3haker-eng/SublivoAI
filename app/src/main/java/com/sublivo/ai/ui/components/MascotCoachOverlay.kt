@@ -165,7 +165,7 @@ fun MascotCoachOverlay(
                     )
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = "${stepIndex + 1} / ${guideSteps.size}",
+                        text = "\u2066${stepIndex + 1} / ${guideSteps.size}\u2069",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

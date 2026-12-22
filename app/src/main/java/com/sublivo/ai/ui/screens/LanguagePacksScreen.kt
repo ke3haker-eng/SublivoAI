@@ -28,7 +28,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -50,10 +56,26 @@ fun LanguagePacksScreen(
     val packs by viewModel.packs.collectAsState()
     val query by viewModel.searchQuery.collectAsState()
     val category by viewModel.selectedCategory.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val previouslyInstalled = remember { mutableStateOf(packs.filter { it.status == PackInstallStatus.INSTALLED }.map { it.id }.toSet()) }
 
+    LaunchedEffect(packs) {
+        val currentInstalled = packs.filter { it.status == PackInstallStatus.INSTALLED }
+        val newlyInstalled = currentInstalled.firstOrNull { it.id !in previouslyInstalled.value }
+        if (newlyInstalled != null && previouslyInstalled.value.isNotEmpty()) {
+            snackbarHostState.showSnackbar("تم تنزيل وتثبيت: ${newlyInstalled.nameAr} ✓")
+        }
+        previouslyInstalled.value = currentInstalled.map { it.id }.toSet()
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .padding(innerPadding)
             .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -151,7 +173,7 @@ fun LanguagePacksScreen(
                         Column(Modifier.weight(1f)) {
                             Text(pack.nameAr, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "${pack.category.labelAr} • \u2066${pack.fileSizeMb} MB\u2069 • \u2066v${pack.version}\u2069",
+                                "${pack.category.labelAr} • \u2066${pack.fileSizeMb} MB\u2069 • \u2066${if (pack.version.firstOrNull()?.isDigit() == true) "v${pack.version}" else pack.version}\u2069",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -160,7 +182,7 @@ fun LanguagePacksScreen(
                         when (pack.status) {
                             PackInstallStatus.INSTALLED -> {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("مثبّت", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    Text("✓ مثبّت وجاهز", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                     IconButton(onClick = { viewModel.removePack(pack) }) {
                                         Icon(Icons.Default.Delete, contentDescription = "Delete")
                                     }
@@ -197,19 +219,20 @@ fun LanguagePacksScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                if (pack.status == PackInstallStatus.VERIFYING) "جاري التحقق من سلامة الملف..." else "جاري التنزيل: ${pack.progressPercent}% (يدعم الإيقاف والاستئناف)",
+                                if (pack.status == PackInstallStatus.VERIFYING) (pack.errorMessage ?: "جاري التحقق وفك الضغط...") else "جاري التنزيل: \u2066${pack.progressPercent}%\u2069 (يدعم الإيقاف والاستئناف)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
 
-                    if (!pack.errorMessage.isNullOrBlank()) {
+                    if (!pack.errorMessage.isNullOrBlank() && pack.status != PackInstallStatus.VERIFYING) {
                         Spacer(Modifier.height(6.dp))
                         Text(pack.errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
         }
+    }
     }
 }

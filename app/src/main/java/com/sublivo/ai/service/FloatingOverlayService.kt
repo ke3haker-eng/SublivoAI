@@ -6,7 +6,9 @@ import android.os.Build
 import android.provider.Settings
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import androidx.core.content.ContextCompat
 import com.sublivo.ai.data.local.SettingsDataStore
+import com.sublivo.ai.data.model.SessionRunState
 import com.sublivo.ai.overlay.FloatingSubtitleWindow
 import com.sublivo.ai.overlay.OverlayController
 import dagger.hilt.android.AndroidEntryPoint
@@ -32,6 +34,13 @@ class FloatingOverlayService : LifecycleService() {
         super.onCreate()
         window = FloatingSubtitleWindow(
             context = this,
+            onToggleMic = {
+                val listening = SubtitleForegroundService.runState.value == SessionRunState.LISTENING
+                val svcIntent = Intent(this, SubtitleForegroundService::class.java).apply {
+                    action = if (listening) SubtitleForegroundService.ACTION_STOP else SubtitleForegroundService.ACTION_START_MIC
+                }
+                if (listening) startService(svcIntent) else ContextCompat.startForegroundService(this, svcIntent)
+            },
             onToggleMinimize = { overlayController.toggleMinimized() },
             onToggleLock = { overlayController.toggleLocked() },
             onToggleHide = { overlayController.toggleSubtitleHidden() },

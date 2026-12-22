@@ -49,6 +49,8 @@ class SubtitleForegroundService : LifecycleService() {
     private val vad = VoiceActivityDetector()
     private val asrEngine = SherpaOnnxEngine()
     private var androidSpeechEngine: AndroidSpeechEngine? = null
+    private var partialTranslateJob: Job? = null
+    private var lastPartialTranslateMs = 0L
 
     companion object {
         const val ACTION_START_PLAYBACK = "com.sublivo.ai.START_PLAYBACK"
@@ -154,22 +156,42 @@ class SubtitleForegroundService : LifecycleService() {
             context = applicationContext,
             onPartial = { partialText ->
                 audioSessionManager.updateMetrics(-24f, true)
-                val cue = SubtitleCue(
-                    startMs = System.currentTimeMillis(),
-                    endMs = System.currentTimeMillis() + 1400L,
-                    originalText = partialText,
-                    translatedText = partialText,
-                    sourceLang = prefs.sourceLang,
-                    targetLang = prefs.targetLang,
-                    isPartial = true,
-                    confidence = 0.85f,
-                    translationStatus = TranslationStatus.OFFLINE_USED
-                )
                 _engineNotice.value = null
                 overlayController.updateNotice(null)
-                overlayController.updateCue(cue)
+                val now = System.currentTimeMillis()
+                // Throttle live partial ML Kit translations to ~260ms so Arabic appears instantaneously while speaking
+                if (now - lastPartialTranslateMs >= 260L) {
+                    lastPartialTranslateMs = now
+                    partialTranslateJob?.cancel()
+                    partialTranslateJob = lifecycleScope.launch {
+                        val latestPrefs = settingsDataStore.preferencesFlow.first()
+                        val src = if (latestPrefs.sourceLang == "auto") "en" else latestPrefs.sourceLang
+                        val translated = runCatching {
+                            translationCoordinator.translate(
+                                text = partialText,
+                                sourceLang = src,
+                                targetLang = latestPrefs.targetLang,
+                                preferredEngine = latestPrefs.translationEngine,
+                                proxyUrl = latestPrefs.onlineProxyUrl
+                            )
+                        }.getOrNull()
+                        val cue = SubtitleCue(
+                            startMs = now,
+                            endMs = now + 1800L,
+                            originalText = partialText,
+                            translatedText = translated?.text?.ifBlank { partialText } ?: partialText,
+                            sourceLang = src,
+                            targetLang = latestPrefs.targetLang,
+                            isPartial = true,
+                            confidence = 0.86f,
+                            translationStatus = translated?.status ?: TranslationStatus.OFFLINE_USED
+                        )
+                        overlayController.updateCue(cue)
+                    }
+                }
             },
             onFinal = { finalText, detectedLang ->
+                partialTranslateJob?.cancel()
                 audioSessionManager.updateMetrics(-20f, true)
                 lifecycleScope.launch {
                     val latestPrefs = settingsDataStore.preferencesFlow.first()
@@ -303,6 +325,7 @@ class SubtitleForegroundService : LifecycleService() {
     }
 
     private fun stopAll() {
+        partialTranslateJob?.cancel()
         captureJob?.cancel()
         androidSpeechEngine?.stop()
         androidSpeechEngine = null
@@ -316,6 +339,7 @@ class SubtitleForegroundService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        partialTranslateJob?.cancel()
         captureJob?.cancel()
         androidSpeechEngine?.stop()
         androidSpeechEngine = null
