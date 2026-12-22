@@ -48,13 +48,12 @@ jobs:
             SINGLE_ITEM=$(find "$TMP_DIR" -mindepth 1 -maxdepth 1)
             [ -d "$SINGLE_ITEM" ] && SRC_DIR="$SINGLE_ITEM"
           fi
-          rsync -a --delete --exclude='.git/' --exclude='.github/' --exclude='incoming/' --exclude='version.properties' "$SRC_DIR/" ./
+          rsync -a --delete --exclude='.git/' --exclude='.github/' --exclude='incoming/' "$SRC_DIR/" ./
           rm -rf "$TMP_DIR" "$ZIP_FILE"
-          if [ -f version.properties ]; then source version.properties; else VERSION_CODE=1; VERSION_MAJOR=1; VERSION_MINOR=2; VERSION_PATCH=1; fi
-          NEW_CODE=$((VERSION_CODE + 1))
-          NEW_PATCH=$((VERSION_PATCH + 1))
-          NEW_VERSION_NAME="${VERSION_MAJOR}.${VERSION_MINOR}.${NEW_PATCH}-b${NEW_CODE}"
-          printf "VERSION_CODE=%s\nVERSION_MAJOR=%s\nVERSION_MINOR=%s\nVERSION_PATCH=%s\n" "$NEW_CODE" "$VERSION_MAJOR" "$VERSION_MINOR" "$NEW_PATCH" > version.properties
+          if [ -f version.properties ]; then source version.properties; else VERSION_CODE=1; VERSION_MAJOR=1; VERSION_MINOR=5; VERSION_PATCH=0; fi
+          NEW_CODE=$((VERSION_CODE > GITHUB_RUN_NUMBER ? VERSION_CODE : GITHUB_RUN_NUMBER + 10))
+          NEW_VERSION_NAME="${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_PATCH}-b${NEW_CODE}"
+          printf "VERSION_CODE=%s\nVERSION_MAJOR=%s\nVERSION_MINOR=%s\nVERSION_PATCH=%s\n" "$NEW_CODE" "$VERSION_MAJOR" "$VERSION_MINOR" "$VERSION_PATCH" > version.properties
           if [ ! -f incoming/PROCESSED_HISTORY.md ]; then printf "# Sublivo AI ZIP Deployment History\n\n" > incoming/PROCESSED_HISTORY.md; fi
           echo "- **$(date -u '+%Y-%m-%d %H:%M UTC')** — \`$(basename "$ZIP_FILE")\` → \`${NEW_VERSION_NAME}\` (code \`${NEW_CODE}\`, sha256: \`${SHA256:0:12}…\`)" >> incoming/PROCESSED_HISTORY.md
 
@@ -70,7 +69,7 @@ jobs:
         if: steps.locate.outputs.should_build == 'true'
         id: ver
         run: |
-          if [ -f version.properties ]; then source version.properties; else VERSION_CODE=1; VERSION_MAJOR=1; VERSION_MINOR=2; VERSION_PATCH=1; fi
+          if [ -f version.properties ]; then source version.properties; else VERSION_CODE=1; VERSION_MAJOR=1; VERSION_MINOR=5; VERSION_PATCH=0; fi
           CODE=$((VERSION_CODE + GITHUB_RUN_NUMBER))
           NAME="${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_PATCH}-b${CODE}"
           echo "code=${CODE}" >> $GITHUB_OUTPUT
