@@ -13,6 +13,10 @@ import dagger.assisted.AssistedInject
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.io.BufferedInputStream
+import java.io.FileInputStream
 import java.io.FileOutputStream
 
 /**
@@ -111,11 +115,18 @@ class DownloadWorker @AssistedInject constructor(
                 tempFile.delete()
             }
 
+            val installPath = if (finalFile.name.endsWith(".tar.bz2")) {
+                extractTarBz2(finalFile, targetDir)
+                targetDir.absolutePath
+            } else {
+                finalFile.absolutePath
+            }
+
             packRepository.updatePackState(
                 packId,
                 PackInstallStatus.INSTALLED,
                 100,
-                localPath = finalFile.absolutePath,
+                localPath = installPath,
                 version = pack.version,
                 error = null
             )
@@ -126,6 +137,31 @@ class DownloadWorker @AssistedInject constructor(
                 error = t.localizedMessage ?: "حدث خطأ أثناء التنزيل."
             )
             Result.retry()
+        }
+    }
+
+    private fun extractTarBz2(archive: File, destDir: File) {
+        val canonicalDest = destDir.canonicalPath + File.separator
+        BZip2CompressorInputStream(BufferedInputStream(FileInputStream(archive))).use { bzIn ->
+            TarArchiveInputStream(bzIn).use { tarIn ->
+                var entry = tarIn.nextEntry
+                while (entry != null) {
+                    val outFile = File(destDir, entry.name)
+                    if (!outFile.canonicalPath.startsWith(canonicalDest)) {
+                        entry = tarIn.nextEntry
+                        continue
+                    }
+                    if (entry.isDirectory) {
+                        outFile.mkdirs()
+                    } else {
+                        outFile.parentFile?.mkdirs()
+                        FileOutputStream(outFile).use { fos ->
+                            tarIn.copyTo(fos)
+                        }
+                    }
+                    entry = tarIn.nextEntry
+                }
+            }
         }
     }
 }

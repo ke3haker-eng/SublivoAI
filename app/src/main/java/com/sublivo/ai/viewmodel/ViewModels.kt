@@ -106,6 +106,7 @@ class LiveSubtitleViewModel @Inject constructor(
     val testTranslationResult: StateFlow<String?> = _testTranslationResult.asStateFlow()
 
     fun setCaptureMode(mode: CaptureMode) { viewModelScope.launch { settingsDataStore.updateCaptureMode(mode) } }
+    fun setRecognitionEngine(engine: RecognitionEngineType) { viewModelScope.launch { settingsDataStore.updateRecognitionEngine(engine) } }
     fun setSourceLang(code: String) { viewModelScope.launch { settingsDataStore.updateSourceLang(code) } }
     fun setTargetLang(code: String) { viewModelScope.launch { settingsDataStore.updateTargetLang(code) } }
     fun setTranslationEngine(engine: TranslationEngineType) { viewModelScope.launch { settingsDataStore.updateTranslationEngine(engine) } }

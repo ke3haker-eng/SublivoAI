@@ -61,6 +61,7 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.sublivo.ai.data.model.AppLanguage
 import com.sublivo.ai.data.model.CaptureMode
+import com.sublivo.ai.data.model.RecognitionEngineType
 import com.sublivo.ai.data.model.SessionRunState
 import com.sublivo.ai.service.FloatingOverlayService
 import com.sublivo.ai.service.SubtitleForegroundService
@@ -141,17 +142,34 @@ fun LiveSubtitlesScreen(
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = prefs.captureMode == CaptureMode.PLAYBACK_CAPTURE,
-                    onClick = { viewModel.setCaptureMode(CaptureMode.PLAYBACK_CAPTURE) },
-                    label = { Text(if (isAr) "صوت التطبيقات" else "App Audio") }
-                )
-                FilterChip(
-                    selected = prefs.captureMode == CaptureMode.MICROPHONE_FALLBACK,
-                    onClick = { viewModel.setCaptureMode(CaptureMode.MICROPHONE_FALLBACK) },
-                    label = { Text(if (isAr) "الميكروفون (بديل)" else "Mic Fallback") }
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = prefs.captureMode == CaptureMode.PLAYBACK_CAPTURE,
+                        onClick = { viewModel.setCaptureMode(CaptureMode.PLAYBACK_CAPTURE) },
+                        label = { Text(if (isAr) "صوت التطبيقات" else "App Audio") }
+                    )
+                    FilterChip(
+                        selected = prefs.captureMode == CaptureMode.MICROPHONE_FALLBACK,
+                        onClick = { viewModel.setCaptureMode(CaptureMode.MICROPHONE_FALLBACK) },
+                        label = { Text(if (isAr) "الميكروفون (بديل)" else "Mic Fallback") }
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = prefs.recognitionEngine == RecognitionEngineType.ANDROID_SPEECH,
+                        onClick = {
+                            viewModel.setRecognitionEngine(RecognitionEngineType.ANDROID_SPEECH)
+                            viewModel.setCaptureMode(CaptureMode.MICROPHONE_FALLBACK)
+                        },
+                        label = { Text(if (isAr) "Android مباشر (فوري)" else "Android Live") }
+                    )
+                    FilterChip(
+                        selected = prefs.recognitionEngine == RecognitionEngineType.SHERPA_ONNX,
+                        onClick = { viewModel.setRecognitionEngine(RecognitionEngineType.SHERPA_ONNX) },
+                        label = { Text(if (isAr) "Sherpa-ONNX (أوفلاين)" else "Sherpa-ONNX") }
+                    )
+                }
             }
         }
 
@@ -171,7 +189,7 @@ fun LiveSubtitlesScreen(
                                         }
                                     )
                                 } else {
-                                    if (prefs.captureMode == CaptureMode.PLAYBACK_CAPTURE) {
+                                    if (prefs.captureMode == CaptureMode.PLAYBACK_CAPTURE && prefs.recognitionEngine != RecognitionEngineType.ANDROID_SPEECH) {
                                         val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                                         mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
                                     } else {

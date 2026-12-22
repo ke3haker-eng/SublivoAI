@@ -20,7 +20,8 @@ enum class ProcessingMode(val labelAr: String, val labelEn: String, val descript
 }
 
 enum class RecognitionEngineType(val labelAr: String, val labelEn: String) {
-    SHERPA_ONNX("Sherpa-ONNX (محلي)", "Sherpa-ONNX (Offline)"),
+    ANDROID_SPEECH("Android مباشر (فوري)", "Android Live (Instant)"),
+    SHERPA_ONNX("Sherpa-ONNX (أوفلاين)", "Sherpa-ONNX (Offline)"),
     WHISPER_CPP("Whisper.cpp (اختياري)", "Whisper.cpp (Optional)"),
     VOSK("Vosk خفيف (اختياري)", "Vosk Lightweight (Optional)")
 }

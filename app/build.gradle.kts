@@ -123,6 +123,12 @@ android {
 }
 
 dependencies {
+    // Optional native AARs (e.g. sherpa-onnx-android.aar downloaded into app/libs/)
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
+
+    // Archive extraction (.tar.bz2) for Sherpa-ONNX / Whisper model packs
+    implementation("org.apache.commons:commons-compress:1.27.1")
+
     // Core AndroidX
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.core:core-splashscreen:1.0.1")

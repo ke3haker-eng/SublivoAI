@@ -107,9 +107,9 @@ class SherpaOnnxEngine : SpeechRecognitionEngine {
     override suspend fun loadModel(modelDirectory: File, languageCode: String): Boolean {
         activeLang = languageCode
         modelDir = modelDirectory
-        val hasFiles = modelDirectory.exists() && modelDirectory.listFiles()?.any {
-            it.name.endsWith(".onnx") || it.name.endsWith(".bin")
-        } == true
+        val hasFiles = modelDirectory.exists() && modelDirectory.walkTopDown().any {
+            it.isFile && (it.name.endsWith(".onnx") || it.name.endsWith(".bin") || it.name.endsWith(".tar.bz2"))
+        }
         modelLoaded = hasFiles && runtimeAvailable
         return modelLoaded
     }

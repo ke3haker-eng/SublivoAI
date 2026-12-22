@@ -13,9 +13,11 @@ import com.sublivo.ai.audio.AudioSessionManager
 import com.sublivo.ai.audio.NativeAudioProcessor
 import com.sublivo.ai.data.local.SettingsDataStore
 import com.sublivo.ai.data.model.CaptureMode
+import com.sublivo.ai.data.model.RecognitionEngineType
 import com.sublivo.ai.data.model.SessionRunState
 import com.sublivo.ai.data.model.SubtitleCue
 import com.sublivo.ai.data.model.TranslationStatus
+import com.sublivo.ai.engine.AndroidSpeechEngine
 import com.sublivo.ai.engine.RecognitionResult
 import com.sublivo.ai.engine.SherpaOnnxEngine
 import com.sublivo.ai.engine.TranslationCoordinator
@@ -46,6 +48,7 @@ class SubtitleForegroundService : LifecycleService() {
     private val dsp = NativeAudioProcessor(16_000)
     private val vad = VoiceActivityDetector()
     private val asrEngine = SherpaOnnxEngine()
+    private var androidSpeechEngine: AndroidSpeechEngine? = null
 
     companion object {
         const val ACTION_START_PLAYBACK = "com.sublivo.ai.START_PLAYBACK"
@@ -71,7 +74,7 @@ class SubtitleForegroundService : LifecycleService() {
         when (intent?.action) {
             ACTION_START_MIC -> {
                 startForegroundCompat(CaptureMode.MICROPHONE_FALLBACK)
-                startMicCapture()
+                startMicOrAndroidSpeech()
             }
             ACTION_START_PLAYBACK -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
@@ -90,13 +93,14 @@ class SubtitleForegroundService : LifecycleService() {
             }
             ACTION_PAUSE -> {
                 captureJob?.cancel()
+                androidSpeechEngine?.stop()
                 _runState.value = SessionRunState.PAUSED
             }
             ACTION_RESUME -> {
                 val mode = audioSessionManager.activeMode.value
                 val mp = mediaProjection
                 if (mode == CaptureMode.PLAYBACK_CAPTURE && mp != null) startPlaybackCapture(mp)
-                else startMicCapture()
+                else startMicOrAndroidSpeech()
             }
             ACTION_STOP -> stopAll()
         }
@@ -106,7 +110,7 @@ class SubtitleForegroundService : LifecycleService() {
     private fun startForegroundCompat(mode: CaptureMode) {
         val notif = notificationManager.buildLiveNotification(mode, paused = false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val type = if (mode == CaptureMode.PLAYBACK_CAPTURE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val type = if (mode == CaptureMode.PLAYBACK_CAPTURE) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             } else {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
@@ -119,33 +123,132 @@ class SubtitleForegroundService : LifecycleService() {
 
     private fun startPlaybackCapture(projection: MediaProjection) {
         captureJob?.cancel()
+        androidSpeechEngine?.stop()
+        _engineNotice.value = null
+        overlayController.updateNotice(null)
         _runState.value = SessionRunState.LISTENING
         captureJob = lifecycleScope.launch {
-            runPipeline(audioCaptureManager.captureFromPlayback(projection))
+            runPipeline(audioCaptureManager.captureFromPlayback(projection), isPlayback = true)
         }
     }
 
-    private fun startMicCapture() {
+    private fun startMicOrAndroidSpeech() {
         captureJob?.cancel()
+        androidSpeechEngine?.stop()
+        _engineNotice.value = null
+        overlayController.updateNotice(null)
         _runState.value = SessionRunState.LISTENING
         captureJob = lifecycleScope.launch {
-            runPipeline(audioCaptureManager.captureFromMicrophone())
+            val prefs = settingsDataStore.preferencesFlow.first()
+            if (prefs.recognitionEngine == RecognitionEngineType.ANDROID_SPEECH) {
+                startAndroidSpeechRecognizer(prefs)
+            } else {
+                runPipeline(audioCaptureManager.captureFromMicrophone(), isPlayback = false)
+            }
         }
     }
 
-    private suspend fun runPipeline(stream: kotlinx.coroutines.flow.Flow<com.sublivo.ai.audio.AudioChunk>) {
+    private fun startAndroidSpeechRecognizer(prefs: com.sublivo.ai.data.local.UserPreferences) {
+        audioSessionManager.updateMetrics(-48f, false)
+        val engine = AndroidSpeechEngine(
+            context = applicationContext,
+            onPartial = { partialText ->
+                audioSessionManager.updateMetrics(-24f, true)
+                val cue = SubtitleCue(
+                    startMs = System.currentTimeMillis(),
+                    endMs = System.currentTimeMillis() + 1400L,
+                    originalText = partialText,
+                    translatedText = partialText,
+                    sourceLang = prefs.sourceLang,
+                    targetLang = prefs.targetLang,
+                    isPartial = true,
+                    confidence = 0.85f,
+                    translationStatus = TranslationStatus.OFFLINE_USED
+                )
+                _engineNotice.value = null
+                overlayController.updateNotice(null)
+                overlayController.updateCue(cue)
+            },
+            onFinal = { finalText, detectedLang ->
+                audioSessionManager.updateMetrics(-20f, true)
+                lifecycleScope.launch {
+                    val latestPrefs = settingsDataStore.preferencesFlow.first()
+                    val translated = translationCoordinator.translate(
+                        text = finalText,
+                        sourceLang = if (latestPrefs.sourceLang == "auto") detectedLang else latestPrefs.sourceLang,
+                        targetLang = latestPrefs.targetLang,
+                        preferredEngine = latestPrefs.translationEngine,
+                        proxyUrl = latestPrefs.onlineProxyUrl
+                    )
+                    val now = System.currentTimeMillis()
+                    val cue = SubtitleCue(
+                        startMs = now + latestPrefs.syncDelayMs,
+                        endMs = now + 3500L + latestPrefs.syncDelayMs,
+                        originalText = finalText,
+                        translatedText = translated.text,
+                        sourceLang = detectedLang,
+                        targetLang = latestPrefs.targetLang,
+                        isPartial = false,
+                        confidence = 0.92f,
+                        translationStatus = translated.status
+                    )
+                    _liveCues.value = (_liveCues.value + cue).takeLast(120)
+                    _engineNotice.value = null
+                    overlayController.updateNotice(null)
+                    overlayController.updateCue(cue)
+                }
+            },
+            onErrorMessage = { msg ->
+                _engineNotice.value = msg
+                overlayController.updateNotice(msg)
+            }
+        )
+        androidSpeechEngine = engine
+        engine.start(prefs.sourceLang)
+    }
+
+    private fun resolveSherpaModelDir(sourceLang: String): File {
+        val candidates = listOf(
+            if (sourceLang == "ar") File(filesDir, "models/sherpa_whisper_tiny_multi")
+            else File(filesDir, "models/sherpa_en_streaming"),
+            File(filesDir, "models/sherpa_en_streaming"),
+            File(filesDir, "models/sherpa_whisper_tiny_multi"),
+            File(filesDir, "models/sherpa/$sourceLang")
+        )
+        return candidates.firstOrNull { dir ->
+            dir.exists() && dir.walkTopDown().any {
+                it.isFile && (it.name.endsWith(".onnx") || it.name.endsWith(".bin") || it.name.endsWith(".tar.bz2"))
+            }
+        } ?: File(filesDir, "models/sherpa/$sourceLang")
+    }
+
+    private suspend fun runPipeline(
+        stream: kotlinx.coroutines.flow.Flow<com.sublivo.ai.audio.AudioChunk>,
+        isPlayback: Boolean
+    ) {
         val prefs = settingsDataStore.preferencesFlow.first()
         dsp.configure(prefs.micGain, prefs.noiseGateThreshold, prefs.highPassEnabled)
         vad.reset()
 
-        val modelDir = File(filesDir, "models/sherpa/${prefs.sourceLang}")
+        val modelDir = resolveSherpaModelDir(prefs.sourceLang)
         asrEngine.loadModel(modelDir, prefs.sourceLang)
+        var silentFrames = 0
 
         try {
             stream.collect { chunk ->
                 val processed = dsp.processFrame(chunk.pcm16)
                 val speech = vad.update(processed.isSpeechLikely)
                 audioSessionManager.updateMetrics(processed.dbfs, speech)
+
+                if (isPlayback) {
+                    if (processed.dbfs <= -95f) silentFrames++ else silentFrames = 0
+                    if (silentFrames > 40) {
+                        val msg = "يبدو أن التطبيق الحالي (مثل يوتيوب) يمنع التقاط صوته الداخلي (-96 dBFS). جرّب التبديل إلى الميكروفون (بديل) مع محرك Android مباشر."
+                        _engineNotice.value = msg
+                        overlayController.updateNotice(msg)
+                        return@collect
+                    }
+                }
 
                 when (val result = asrEngine.acceptAudioFrame(processed.normalizedSamples, chunk.timestampMs, speech)) {
                     is RecognitionResult.ModelRequired -> {
@@ -201,6 +304,8 @@ class SubtitleForegroundService : LifecycleService() {
 
     private fun stopAll() {
         captureJob?.cancel()
+        androidSpeechEngine?.stop()
+        androidSpeechEngine = null
         runCatching { mediaProjection?.stop() }
         mediaProjection = null
         asrEngine.release()
@@ -212,6 +317,8 @@ class SubtitleForegroundService : LifecycleService() {
 
     override fun onDestroy() {
         captureJob?.cancel()
+        androidSpeechEngine?.stop()
+        androidSpeechEngine = null
         runCatching { mediaProjection?.stop() }
         asrEngine.release()
         super.onDestroy()
