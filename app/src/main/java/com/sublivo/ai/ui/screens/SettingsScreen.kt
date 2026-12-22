@@ -202,6 +202,45 @@ fun SettingsScreen(
             }
         }
 
+        // Speech Recognition Speed & Accuracy Controls
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("دقة وسرعة استقبال الصوت", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("اللهجة العربية لمحرك Android:", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "ar-SA" to "السعودية",
+                        "ar-EG" to "المصرية",
+                        "ar-JO" to "الشامية",
+                        "ar-AE" to "الإماراتية",
+                        "ar-MA" to "المغربية"
+                    ).forEach { (tag, label) ->
+                        FilterChip(
+                            selected = prefs.arabicDialectTag == tag,
+                            onClick = { viewModel.setArabicDialect(tag) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                SettingSwitchRow(
+                    label = "تفضيل التعرف الصوتي المحلي (Offline) في Android",
+                    checked = prefs.preferOfflineSpeech,
+                    onCheckedChange = { viewModel.setPreferOfflineSpeech(it) }
+                )
+                OutlinedButton(
+                    onClick = { openOfflineSpeechSettings(context) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("تنزيل حزم الكلام الأوفلاين (Google Speech)")
+                }
+                SettingSwitchRow(
+                    label = "تنظيف الكلمات المكررة تلقائياً قبل الترجمة",
+                    checked = prefs.cleanDuplicateWords,
+                    onCheckedChange = { viewModel.setCleanDuplicateWords(it) }
+                )
+            }
+        }
+
         // Live Subtitle Preview Studio
         SubtitlePreviewCard(style = style)
 
@@ -521,6 +560,18 @@ private fun PermissionActionRow(
                 color = if (granted) Color(0xFF00D4AA) else MaterialTheme.colorScheme.primary
             )
         }
+    }
+}
+
+private fun openOfflineSpeechSettings(context: Context) {
+    val intents = listOf(
+        Intent("com.android.settings.VOICE_INPUT_SETTINGS"),
+        Intent("com.android.settings.TTS_SETTINGS"),
+        Intent(Settings.ACTION_INPUT_METHOD_SETTINGS),
+        Intent(Settings.ACTION_LOCALE_SETTINGS)
+    )
+    for (intent in intents) {
+        if (runCatching { context.startActivity(intent) }.isSuccess) return
     }
 }
 

@@ -154,15 +154,27 @@ class SubtitleForegroundService : LifecycleService() {
     @Volatile private var cachedPrefs: com.sublivo.ai.data.local.UserPreferences? = null
     private var prefsObserverJob: Job? = null
 
+    private fun cleanStutteredWords(text: String): String {
+        val parts = text.trim().split(Regex("\\s+"))
+        if (parts.size < 2) return text.trim()
+        val out = ArrayList<String>(parts.size)
+        for (p in parts) {
+            if (out.isEmpty() || !out.last().equals(p, ignoreCase = true)) {
+                out.add(p)
+            }
+        }
+        return out.joinToString(" ")
+    }
+
     private fun startAndroidSpeechRecognizer(prefs: com.sublivo.ai.data.local.UserPreferences) {
         cachedPrefs = prefs
         prefsObserverJob?.cancel()
         prefsObserverJob = lifecycleScope.launch {
             settingsDataStore.preferencesFlow.collect { updated ->
-                val prevLang = cachedPrefs?.sourceLang
+                val prev = cachedPrefs
                 cachedPrefs = updated
-                if (prevLang != null && prevLang != updated.sourceLang) {
-                    androidSpeechEngine?.updateLanguage(updated.sourceLang)
+                if (prev != null && (prev.sourceLang != updated.sourceLang || prev.arabicDialectTag != updated.arabicDialectTag || prev.preferOfflineSpeech != updated.preferOfflineSpeech)) {
+                    androidSpeechEngine?.updateLanguage(updated.sourceLang, updated.arabicDialectTag, updated.preferOfflineSpeech)
                 }
             }
         }
@@ -182,9 +194,10 @@ class SubtitleForegroundService : LifecycleService() {
                         val latestPrefs = cachedPrefs ?: settingsDataStore.preferencesFlow.first()
                         val src = if (latestPrefs.sourceLang == "auto") "en" else latestPrefs.sourceLang
                         // Pass FULL sentence context to ML Kit so Arabic accuracy stays crisp & complete
+                        val cleanedInput = if (latestPrefs.cleanDuplicateWords) cleanStutteredWords(partialText) else partialText
                         val translated = runCatching {
                             translationCoordinator.translate(
-                                text = partialText,
+                                text = cleanedInput,
                                 sourceLang = src,
                                 targetLang = latestPrefs.targetLang,
                                 preferredEngine = latestPrefs.translationEngine,
@@ -213,8 +226,9 @@ class SubtitleForegroundService : LifecycleService() {
                 audioSessionManager.updateMetrics(-20f, true)
                 lifecycleScope.launch {
                     val latestPrefs = cachedPrefs ?: settingsDataStore.preferencesFlow.first()
+                    val cleanedFinal = if (latestPrefs.cleanDuplicateWords) cleanStutteredWords(finalText) else finalText
                     val translated = translationCoordinator.translate(
-                        text = finalText,
+                        text = cleanedFinal,
                         sourceLang = if (latestPrefs.sourceLang == "auto") detectedLang else latestPrefs.sourceLang,
                         targetLang = latestPrefs.targetLang,
                         preferredEngine = latestPrefs.translationEngine,
@@ -248,7 +262,7 @@ class SubtitleForegroundService : LifecycleService() {
             }
         )
         androidSpeechEngine = engine
-        engine.start(prefs.sourceLang)
+        engine.start(prefs.sourceLang, prefs.arabicDialectTag, prefs.preferOfflineSpeech)
     }
 
     private fun resolveSherpaModelDir(sourceLang: String): File {

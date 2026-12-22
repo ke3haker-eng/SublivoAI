@@ -244,27 +244,51 @@ class TranslationCoordinator @Inject constructor(
         if (directGlossary != null) {
             return TranslationOutput(directGlossary.preferredTranslation, TranslationStatus.OFFLINE_USED, "Glossary")
         }
-        val key = "$sourceLang|$targetLang|${cleaned.lowercase()}"
-        memoryCache.get(key)?.let { return it }
+        // Sort longest glossary terms first so multi-word phrases replace before single words
+        val sortedGlossary = glossaryEntries
+            .filter { it.sourceTerm.isNotBlank() && it.preferredTranslation.isNotBlank() }
+            .sortedByDescending { it.sourceTerm.length }
 
-        cacheDao.get(key)?.let { cached ->
-            val out = TranslationOutput(cached.translatedText, TranslationStatus.OFFLINE_USED, "Cache(${cached.engineUsed})")
-            memoryCache.put(key, out)
-            return out
+        // Check if any glossary term appears as a whole word inside the sentence
+        val activeTerms = sortedGlossary.filter { entry ->
+            val regex = Regex("(?i)(?<![\\p{L}\\p{N}])${Regex.escape(entry.sourceTerm)}(?![\\p{L}\\p{N}])")
+            regex.containsMatchIn(cleaned)
+        }
+
+        val key = "$sourceLang|$targetLang|${cleaned.lowercase()}"
+        if (activeTerms.isEmpty()) {
+            memoryCache.get(key)?.let { return it }
+            cacheDao.get(key)?.let { cached ->
+                val out = TranslationOutput(cached.translatedText, TranslationStatus.OFFLINE_USED, "Cache(${cached.engineUsed})")
+                memoryCache.put(key, out)
+                return out
+            }
+        }
+
+        // Pre-protect glossary terms inside longer sentences using clean numeric markers
+        var textToTranslate = cleaned
+        val placeholderMap = LinkedHashMap<String, String>()
+        activeTerms.forEachIndexed { idx, entry ->
+            val token = "[[$idx]]"
+            val regex = Regex("(?i)(?<![\\p{L}\\p{N}])${Regex.escape(entry.sourceTerm)}(?![\\p{L}\\p{N}])")
+            if (regex.containsMatchIn(textToTranslate)) {
+                textToTranslate = regex.replace(textToTranslate, token)
+                placeholderMap[token] = entry.preferredTranslation
+            }
         }
 
         val result = when (preferredEngine) {
             TranslationEngineType.ML_KIT_OFFLINE -> {
-                offlineEngine.translate(cleaned, sourceLang, targetLang)
+                offlineEngine.translate(textToTranslate, sourceLang, targetLang)
             }
             TranslationEngineType.ONLINE_PROXY,
             TranslationEngineType.ONLINE_DEEPL,
             TranslationEngineType.ONLINE_GOOGLE_CLOUD -> {
-                val online = onlineEngine.translateViaProxy(proxyUrl, preferredEngine, cleaned, sourceLang, targetLang)
+                val online = onlineEngine.translateViaProxy(proxyUrl, preferredEngine, textToTranslate, sourceLang, targetLang)
                 if (online.status == TranslationStatus.ONLINE_USED) {
                     online
                 } else {
-                    val fallback = offlineEngine.translate(cleaned, sourceLang, targetLang)
+                    val fallback = offlineEngine.translate(textToTranslate, sourceLang, targetLang)
                     if (fallback.status == TranslationStatus.OFFLINE_USED) {
                         fallback.copy(status = TranslationStatus.FAILED_OFFLINE_FALLBACK, error = online.error)
                     } else {
@@ -274,20 +298,38 @@ class TranslationCoordinator @Inject constructor(
             }
             TranslationEngineType.AUTO -> {
                 if (proxyUrl.startsWith("https://")) {
-                    val online = onlineEngine.translateViaProxy(proxyUrl, TranslationEngineType.ONLINE_PROXY, cleaned, sourceLang, targetLang)
+                    val online = onlineEngine.translateViaProxy(proxyUrl, TranslationEngineType.ONLINE_PROXY, textToTranslate, sourceLang, targetLang)
                     if (online.status == TranslationStatus.ONLINE_USED) online
-                    else offlineEngine.translate(cleaned, sourceLang, targetLang)
+                    else offlineEngine.translate(textToTranslate, sourceLang, targetLang)
                 } else {
-                    offlineEngine.translate(cleaned, sourceLang, targetLang)
+                    offlineEngine.translate(textToTranslate, sourceLang, targetLang)
                 }
             }
         }
 
-        if (result.status == TranslationStatus.OFFLINE_USED ||
-            result.status == TranslationStatus.ONLINE_USED ||
-            result.status == TranslationStatus.FAILED_OFFLINE_FALLBACK
+        // Restore protected glossary preferred translations inside the final sentence
+        var finalText = result.text
+        if (placeholderMap.isNotEmpty()) {
+            placeholderMap.forEach { (token, preferred) ->
+                finalText = finalText.replace(token, preferred)
+                // Handle minor spacing ML Kit sometimes adds around brackets
+                val numOnly = token.removeSurrounding("[[", "]]")
+                finalText = finalText.replace(Regex("\\[\\s*\\[\\s*$numOnly\\s*\\]\\s*\\]"), preferred)
+            }
+        }
+        val finalResult = if (finalText != result.text) {
+            result.copy(text = finalText, engineUsed = "${result.engineUsed}+Glossary")
+        } else {
+            result
+        }
+
+        if (activeTerms.isEmpty() && (
+                finalResult.status == TranslationStatus.OFFLINE_USED ||
+                finalResult.status == TranslationStatus.ONLINE_USED ||
+                finalResult.status == TranslationStatus.FAILED_OFFLINE_FALLBACK
+            )
         ) {
-            memoryCache.put(key, result)
+            memoryCache.put(key, finalResult)
             runCatching {
                 cacheDao.upsert(
                     TranslationCacheEntity(
@@ -302,6 +344,6 @@ class TranslationCoordinator @Inject constructor(
                 )
             }
         }
-        return result
+        return finalResult
     }
 }

@@ -195,7 +195,13 @@ class SherpaOnnxEngine : SpeechRecognitionEngine {
             val modelCfg = instantiateConfig(modelCls).also {
                 setFieldOrSetter(it, "transducer", trans)
                 setFieldOrSetter(it, "tokens", tokens.absolutePath)
-                setFieldOrSetter(it, "numThreads", 2)
+                val cores = Runtime.getRuntime().availableProcessors()
+                val optimalThreads = when {
+                    cores >= 8 -> 4
+                    cores >= 6 -> 3
+                    else -> 2
+                }
+                setFieldOrSetter(it, "numThreads", optimalThreads)
                 setFieldOrSetter(it, "provider", "cpu")
             }
 
@@ -204,6 +210,10 @@ class SherpaOnnxEngine : SpeechRecognitionEngine {
                 setFieldOrSetter(it, "featConfig", feat)
                 setFieldOrSetter(it, "modelConfig", modelCfg)
                 setFieldOrSetter(it, "enableEndpoint", true)
+                setFieldOrSetter(it, "decodingMethod", "greedy_search")
+                setFieldOrSetter(it, "rule1MinTrailingSilence", 1.6f)
+                setFieldOrSetter(it, "rule2MinTrailingSilence", 0.75f)
+                setFieldOrSetter(it, "rule3MinUtteranceLength", 14.0f)
             }
 
             val recCls = Class.forName("com.k2fsa.sherpa.onnx.OnlineRecognizer")

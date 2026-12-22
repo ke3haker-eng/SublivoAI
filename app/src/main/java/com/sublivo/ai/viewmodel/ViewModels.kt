@@ -639,6 +639,9 @@ class SettingsViewModel @Inject constructor(
     fun setHighPass(enabled: Boolean) { viewModelScope.launch { settingsDataStore.updateHighPass(enabled) } }
     fun setOnlineProxyUrl(url: String) { viewModelScope.launch { settingsDataStore.updateOnlineProxyUrl(url) } }
     fun setSaveHistory(enabled: Boolean) { viewModelScope.launch { settingsDataStore.updateSaveHistory(enabled) } }
+    fun setArabicDialect(tag: String) { viewModelScope.launch { settingsDataStore.updateArabicDialect(tag) } }
+    fun setPreferOfflineSpeech(enabled: Boolean) { viewModelScope.launch { settingsDataStore.updatePreferOfflineSpeech(enabled) } }
+    fun setCleanDuplicateWords(enabled: Boolean) { viewModelScope.launch { settingsDataStore.updateCleanDuplicateWords(enabled) } }
     fun setMascotGuideSeen(seen: Boolean) { viewModelScope.launch { settingsDataStore.updateMascotGuideSeen(seen) } }
 
     fun updateStyle(style: SubtitleStyle) {

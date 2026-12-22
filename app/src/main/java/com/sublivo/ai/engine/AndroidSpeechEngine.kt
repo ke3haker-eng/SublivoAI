@@ -27,12 +27,16 @@ class AndroidSpeechEngine(
     private var listenIntent: Intent? = null
     private var isRunning = false
     private var currentLang = "en"
+    private var arabicDialectTag = "ar-SA"
+    private var preferOfflineSpeech = false
     private var consecutiveErrors = 0
     private var lastPartialFallback = ""
 
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
-    fun start(languageCode: String) {
+    fun start(languageCode: String, arDialect: String = "ar-SA", preferOffline: Boolean = false) {
+        arabicDialectTag = arDialect.ifBlank { "ar-SA" }
+        preferOfflineSpeech = preferOffline
         currentLang = if (languageCode == "auto" || languageCode.isBlank()) "en" else languageCode
         isRunning = true
         consecutiveErrors = 0
@@ -48,10 +52,13 @@ class AndroidSpeechEngine(
         }
     }
 
-    fun updateLanguage(languageCode: String) {
+    fun updateLanguage(languageCode: String, arDialect: String = arabicDialectTag, preferOffline: Boolean = preferOfflineSpeech) {
         val normalized = if (languageCode == "auto" || languageCode.isBlank()) "en" else languageCode
-        if (normalized == currentLang) return
+        val safeDialect = arDialect.ifBlank { "ar-SA" }
+        if (normalized == currentLang && safeDialect == arabicDialectTag && preferOffline == preferOfflineSpeech) return
         currentLang = normalized
+        arabicDialectTag = safeDialect
+        preferOfflineSpeech = preferOffline
         listenIntent = buildIntent(currentLang)
         if (isRunning) {
             mainHandler.post {
@@ -75,7 +82,7 @@ class AndroidSpeechEngine(
     }
 
     private fun toLocaleTag(code: String): String = when (code.lowercase(Locale.ROOT)) {
-        "ar" -> "ar-EG"
+        "ar" -> arabicDialectTag
         "en" -> "en-US"
         "fr" -> "fr-FR"
         "de" -> "de-DE"
@@ -94,6 +101,7 @@ class AndroidSpeechEngine(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOfflineSpeech)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 850L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)

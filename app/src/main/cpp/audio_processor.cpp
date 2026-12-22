@@ -69,19 +69,21 @@ AudioFrameMetrics NativeAudioDsp::processPcm16(
             prevOutput_ = y;
         }
 
-        // Apply user-configured sensitivity gain
-        y *= gain_;
+        // Update AGC envelope slowly on raw filtered signal
+        float rawAbs = std::fabs(y);
+        if (rawAbs > agcEnvelope_) {
+            agcEnvelope_ += kAgcAttack * (rawAbs - agcEnvelope_);
+        } else {
+            agcEnvelope_ += kAgcRelease * (rawAbs - agcEnvelope_);
+        }
+        const float agcGain = std::clamp(kAgcTarget / std::max(agcEnvelope_, 0.02f), 0.65f, 3.2f);
+
+        // Apply user-configured sensitivity gain + adaptive AGC
+        y *= (gain_ * agcGain);
 
         // Gentle soft limiter to avoid clipping
         y = std::tanh(y);
-
-        // Update AGC envelope slowly
         float absY = std::fabs(y);
-        if (absY > agcEnvelope_) {
-            agcEnvelope_ += kAgcAttack * (absY - agcEnvelope_);
-        } else {
-            agcEnvelope_ += kAgcRelease * (absY - agcEnvelope_);
-        }
 
         if (absY > peak) {
             peak = absY;

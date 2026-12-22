@@ -35,6 +35,9 @@ data class UserPreferences(
     val mascotSettings: MascotSettings = MascotSettings(),
     val sourceLang: String = "en",
     val targetLang: String = "ar",
+    val arabicDialectTag: String = "ar-SA",
+    val preferOfflineSpeech: Boolean = false,
+    val cleanDuplicateWords: Boolean = true,
     val captureMode: CaptureMode = CaptureMode.PLAYBACK_CAPTURE,
     val processingMode: ProcessingMode = ProcessingMode.BALANCED,
     val recognitionEngine: RecognitionEngineType = RecognitionEngineType.ANDROID_SPEECH,
@@ -63,6 +66,9 @@ class SettingsDataStore @Inject constructor(
         val MASCOT_SETTINGS_JSON = stringPreferencesKey("mascot_settings_json")
         val SOURCE_LANG = stringPreferencesKey("source_lang")
         val TARGET_LANG = stringPreferencesKey("target_lang")
+        val ARABIC_DIALECT = stringPreferencesKey("arabic_dialect_tag")
+        val PREFER_OFFLINE_SPEECH = booleanPreferencesKey("prefer_offline_speech")
+        val CLEAN_DUPLICATES = booleanPreferencesKey("clean_duplicate_words")
         val CAPTURE_MODE = stringPreferencesKey("capture_mode")
         val PROCESSING_MODE = stringPreferencesKey("processing_mode")
         val RECOGNITION_ENGINE = stringPreferencesKey("recognition_engine")
@@ -95,6 +101,9 @@ class SettingsDataStore @Inject constructor(
             mascotSettings = mascotSettings,
             sourceLang = p[Keys.SOURCE_LANG] ?: "en",
             targetLang = p[Keys.TARGET_LANG] ?: "ar",
+            arabicDialectTag = p[Keys.ARABIC_DIALECT] ?: "ar-SA",
+            preferOfflineSpeech = p[Keys.PREFER_OFFLINE_SPEECH] ?: false,
+            cleanDuplicateWords = p[Keys.CLEAN_DUPLICATES] ?: true,
             captureMode = p[Keys.CAPTURE_MODE]?.let { name -> runCatching { CaptureMode.valueOf(name) }.getOrNull() } ?: CaptureMode.PLAYBACK_CAPTURE,
             processingMode = p[Keys.PROCESSING_MODE]?.let { name -> runCatching { ProcessingMode.valueOf(name) }.getOrNull() } ?: ProcessingMode.BALANCED,
             recognitionEngine = p[Keys.RECOGNITION_ENGINE]?.let { name -> runCatching { RecognitionEngineType.valueOf(name) }.getOrNull() } ?: RecognitionEngineType.ANDROID_SPEECH,
@@ -121,6 +130,9 @@ class SettingsDataStore @Inject constructor(
     }
     suspend fun updateSourceLang(code: String) { context.dataStore.edit { it[Keys.SOURCE_LANG] = code } }
     suspend fun updateTargetLang(code: String) { context.dataStore.edit { it[Keys.TARGET_LANG] = code } }
+    suspend fun updateArabicDialect(tag: String) { context.dataStore.edit { it[Keys.ARABIC_DIALECT] = tag } }
+    suspend fun updatePreferOfflineSpeech(enabled: Boolean) { context.dataStore.edit { it[Keys.PREFER_OFFLINE_SPEECH] = enabled } }
+    suspend fun updateCleanDuplicateWords(enabled: Boolean) { context.dataStore.edit { it[Keys.CLEAN_DUPLICATES] = enabled } }
     suspend fun updateCaptureMode(mode: CaptureMode) { context.dataStore.edit { it[Keys.CAPTURE_MODE] = mode.name } }
     suspend fun updateProcessingMode(mode: ProcessingMode) { context.dataStore.edit { it[Keys.PROCESSING_MODE] = mode.name } }
     suspend fun updateRecognitionEngine(engine: RecognitionEngineType) { context.dataStore.edit { it[Keys.RECOGNITION_ENGINE] = engine.name } }
