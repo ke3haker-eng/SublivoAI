@@ -84,8 +84,9 @@ object DeviceTierSelector {
 }
 
 /**
- * Modular Sherpa-ONNX streaming recognizer adapter.
- * Checks honestly for both installed model files and runtime availability; never fabricates transcripts.
+ * Sherpa-ONNX streaming recognizer adapter wired to com.k2fsa.sherpa.onnx.OnlineRecognizer
+ * via reflection so the app compiles cleanly with or without the AAR present, and runs
+ * full offline streaming Zipformer inference whenever the AAR + model files are bundled.
  */
 class SherpaOnnxEngine : SpeechRecognitionEngine {
     override val engineType: RecognitionEngineType = RecognitionEngineType.SHERPA_ONNX
@@ -93,6 +94,12 @@ class SherpaOnnxEngine : SpeechRecognitionEngine {
     private var activeLang = "en"
     private var modelDir: File? = null
     private var runtimeAvailable = false
+    private var initError: String? = null
+
+    private var recognizer: Any? = null
+    private var stream: Any? = null
+    private var lastPartialText = ""
+    private var segmentStartMs = 0L
 
     override val isModelLoaded: Boolean
         get() = modelLoaded
@@ -104,14 +111,116 @@ class SherpaOnnxEngine : SpeechRecognitionEngine {
         }.getOrDefault(false)
     }
 
+    private fun setFieldOrSetter(target: Any, name: String, value: Any) {
+        val cls = target.javaClass
+        runCatching {
+            val setter = cls.methods.firstOrNull {
+                it.name == "set${name.replaceFirstChar { c -> c.uppercaseChar() }}" && it.parameterCount == 1
+            }
+            if (setter != null) {
+                setter.invoke(target, value)
+                return
+            }
+            val field = cls.getDeclaredField(name).apply { isAccessible = true }
+            field.set(target, value)
+        }
+    }
+
+    private fun instantiateConfig(cls: Class<*>): Any {
+        return runCatching { cls.getDeclaredConstructor().newInstance() }.getOrElse {
+            val ctor = cls.declaredConstructors.first()
+            ctor.isAccessible = true
+            val args = ctor.parameterTypes.map { t ->
+                when (t) {
+                    Int::class.javaPrimitiveType -> 0
+                    Long::class.javaPrimitiveType -> 0L
+                    Float::class.javaPrimitiveType -> 0f
+                    Double::class.javaPrimitiveType -> 0.0
+                    Boolean::class.javaPrimitiveType -> false
+                    String::class.java -> ""
+                    else -> if (t.name.startsWith("com.k2fsa.sherpa.onnx.")) instantiateConfig(t) else null
+                }
+            }.toTypedArray()
+            ctor.newInstance(*args)
+        }
+    }
+
     override suspend fun loadModel(modelDirectory: File, languageCode: String): Boolean {
+        release()
         activeLang = languageCode
         modelDir = modelDirectory
-        val hasFiles = modelDirectory.exists() && modelDirectory.walkTopDown().any {
-            it.isFile && (it.name.endsWith(".onnx") || it.name.endsWith(".bin") || it.name.endsWith(".tar.bz2"))
+        initError = null
+
+        val files = if (modelDirectory.exists()) {
+            modelDirectory.walkTopDown().filter { it.isFile }.toList()
+        } else emptyList()
+
+        val encoder = files.firstOrNull { it.name.contains("encoder") && it.name.endsWith(".onnx") }
+        val decoder = files.firstOrNull { it.name.contains("decoder") && it.name.endsWith(".onnx") }
+        val joiner = files.firstOrNull { it.name.contains("joiner") && it.name.endsWith(".onnx") }
+        val tokens = files.firstOrNull { it.name == "tokens.txt" }
+
+        if (!runtimeAvailable) {
+            modelLoaded = false
+            return false
         }
-        modelLoaded = hasFiles && runtimeAvailable
-        return modelLoaded
+        if (encoder == null || decoder == null || joiner == null || tokens == null) {
+            initError = "ملفات نموذج Zipformer (encoder/decoder/joiner/tokens.txt) غير مكتملة في المجلد."
+            modelLoaded = false
+            return false
+        }
+
+        return runCatching {
+            val featCls = Class.forName("com.k2fsa.sherpa.onnx.FeatureConfig")
+            val feat = instantiateConfig(featCls).also {
+                setFieldOrSetter(it, "sampleRate", 16000)
+                setFieldOrSetter(it, "featureDim", 80)
+            }
+
+            val transCls = Class.forName("com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig")
+            val trans = instantiateConfig(transCls).also {
+                setFieldOrSetter(it, "encoder", encoder.absolutePath)
+                setFieldOrSetter(it, "decoder", decoder.absolutePath)
+                setFieldOrSetter(it, "joiner", joiner.absolutePath)
+            }
+
+            val modelCls = Class.forName("com.k2fsa.sherpa.onnx.OnlineModelConfig")
+            val modelCfg = instantiateConfig(modelCls).also {
+                setFieldOrSetter(it, "transducer", trans)
+                setFieldOrSetter(it, "tokens", tokens.absolutePath)
+                setFieldOrSetter(it, "numThreads", 2)
+                setFieldOrSetter(it, "provider", "cpu")
+            }
+
+            val recCfgCls = Class.forName("com.k2fsa.sherpa.onnx.OnlineRecognizerConfig")
+            val recCfg = instantiateConfig(recCfgCls).also {
+                setFieldOrSetter(it, "featConfig", feat)
+                setFieldOrSetter(it, "modelConfig", modelCfg)
+                setFieldOrSetter(it, "enableEndpoint", true)
+            }
+
+            val recCls = Class.forName("com.k2fsa.sherpa.onnx.OnlineRecognizer")
+            val rec = runCatching {
+                val c = recCls.constructors.firstOrNull { it.parameterCount == 2 }
+                    ?: error("no 2-arg ctor")
+                c.newInstance(null, recCfg)
+            }.getOrElse {
+                val c = recCls.constructors.first { it.parameterCount == 1 }
+                c.newInstance(recCfg)
+            }
+
+            val createStream = recCls.getMethod("createStream")
+            recognizer = rec
+            stream = createStream.invoke(rec)
+            lastPartialText = ""
+            segmentStartMs = 0L
+            modelLoaded = true
+            true
+        }.getOrElse { err ->
+            initError = "تعذر تشغيل Sherpa-ONNX: ${err.localizedMessage ?: err.javaClass.simpleName}"
+            modelLoaded = false
+            false
+        }
     }
 
     override suspend fun acceptAudioFrame(
@@ -119,23 +228,63 @@ class SherpaOnnxEngine : SpeechRecognitionEngine {
         timestampMs: Long,
         isSpeechLikely: Boolean
     ): RecognitionResult? {
-        if (!modelLoaded) {
+        if (!modelLoaded || recognizer == null || stream == null) {
             return RecognitionResult.ModelRequired(
                 engine = engineType,
                 languageCode = activeLang,
-                messageAr = if (modelDir?.exists() == true && !runtimeAvailable) {
+                messageAr = initError ?: if (modelDir?.exists() == true && !runtimeAvailable) {
                     "تم العثور على النموذج لكن مكتبة Sherpa-ONNX الأصلية غير مدمجة بعد في هذه النسخة."
                 } else {
                     "يرجى تنزيل نموذج التعرف على الكلام للغة ($activeLang) من تبويب حزم اللغات."
                 }
             )
         }
-        return null
+        val rec = recognizer!!
+        val st = stream!!
+        return runCatching {
+            val acceptMethod = st.javaClass.methods.firstOrNull {
+                it.name == "acceptWaveform" && it.parameterCount == 2
+            } ?: return@runCatching null
+            acceptMethod.invoke(st, samples, 16000)
+
+            val isReadyMethod = rec.javaClass.getMethod("isReady", st.javaClass)
+            val decodeMethod = rec.javaClass.getMethod("decode", st.javaClass)
+            while (isReadyMethod.invoke(rec, st) as Boolean) {
+                decodeMethod.invoke(rec, st)
+            }
+
+            val resultObj = rec.javaClass.getMethod("getResult", st.javaClass).invoke(rec, st)
+            val text = (resultObj.javaClass.getMethod("getText").invoke(resultObj) as? String)?.trim().orEmpty()
+            val isEndpoint = rec.javaClass.getMethod("isEndpoint", st.javaClass).invoke(rec, st) as Boolean
+
+            if (text.isNotBlank() && segmentStartMs == 0L) segmentStartMs = timestampMs
+
+            if (isEndpoint && text.isNotBlank()) {
+                val start = if (segmentStartMs > 0L) segmentStartMs else timestampMs
+                lastPartialText = ""
+                segmentStartMs = 0L
+                rec.javaClass.getMethod("reset", st.javaClass).invoke(rec, st)
+                RecognitionResult.Final(text, start, timestampMs, activeLang, 0.9f)
+            } else if (text.isNotBlank() && text != lastPartialText) {
+                lastPartialText = text
+                RecognitionResult.Partial(text, timestampMs, 0.8f)
+            } else {
+                null
+            }
+        }.getOrElse { t ->
+            RecognitionResult.Error("خطأ في Sherpa-ONNX: ${t.localizedMessage ?: t.javaClass.simpleName}")
+        }
     }
 
     override suspend fun flush(timestampMs: Long): RecognitionResult? = null
 
     override fun release() {
+        runCatching { stream?.javaClass?.getMethod("release")?.invoke(stream) }
+        runCatching { recognizer?.javaClass?.getMethod("release")?.invoke(recognizer) }
+        stream = null
+        recognizer = null
+        lastPartialText = ""
+        segmentStartMs = 0L
         modelLoaded = false
     }
 }

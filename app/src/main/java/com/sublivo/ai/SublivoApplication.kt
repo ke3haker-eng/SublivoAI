@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.sublivo.ai.data.model.PackInstallStatus
+import com.sublivo.ai.data.repository.AssetModelInstaller
 import com.sublivo.ai.data.repository.LanguagePackRepository
 import com.sublivo.ai.engine.OfflineTranslationEngine
 import dagger.hilt.android.HiltAndroidApp
@@ -25,12 +26,16 @@ class SublivoApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var languagePackRepository: LanguagePackRepository
 
+    @Inject
+    lateinit var assetModelInstaller: AssetModelInstaller
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         // Auto-fetch English & Arabic ML Kit offline translation packs on startup
         appScope.launch {
+            runCatching { assetModelInstaller.installBundledModelsIfPresent() }
             listOf("en" to "mlkit_en", "ar" to "mlkit_ar").forEach { (lang, packId) ->
                 runCatching {
                     if (offlineTranslationEngine.isModelDownloaded(lang)) {

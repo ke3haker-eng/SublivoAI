@@ -45,6 +45,13 @@ import com.sublivo.ai.service.DownloadWorker
 import com.sublivo.ai.service.SubtitleForegroundService
 import com.sublivo.ai.utils.DownloadVerifier
 import com.sublivo.ai.utils.SubtitleExporter
+import com.sublivo.ai.utils.SubtitleImporter
+import com.sublivo.ai.engine.VoiceActivityDetector
+import com.sublivo.ai.engine.SherpaOnnxEngine
+import com.sublivo.ai.engine.RecognitionResult
+import com.sublivo.ai.data.model.TranslationStatus
+import com.sublivo.ai.data.model.SubtitleDisplayMode
+import com.sublivo.ai.audio.NativeAudioProcessor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -147,7 +154,8 @@ class VideoPlayerViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val audioCaptureManager: AudioCaptureManager,
     private val sessionRepository: SessionRepository,
-    private val settingsDataStore: SettingsDataStore
+    private val settingsDataStore: SettingsDataStore,
+    private val translationCoordinator: TranslationCoordinator
 ) : ViewModel() {
 
     private val _selectedVideoUri = MutableStateFlow<Uri?>(null)
@@ -162,12 +170,25 @@ class VideoPlayerViewModel @Inject constructor(
     private val _extractedFrames = MutableStateFlow(0)
     val extractedFrames: StateFlow<Int> = _extractedFrames.asStateFlow()
 
+    private val _isProcessing = MutableStateFlow(false)
+    val isProcessing: StateFlow<Boolean> = _isProcessing.asStateFlow()
+
+    private val _processProgress = MutableStateFlow(0f)
+    val processProgress: StateFlow<Float> = _processProgress.asStateFlow()
+
     private val _playbackSpeed = MutableStateFlow(1.0f)
     val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
+
+    private val _syncOffsetMs = MutableStateFlow(0L)
+    val syncOffsetMs: StateFlow<Long> = _syncOffsetMs.asStateFlow()
+
+    private val _displayMode = MutableStateFlow(SubtitleDisplayMode.BILINGUAL)
+    val displayMode: StateFlow<SubtitleDisplayMode> = _displayMode.asStateFlow()
 
     fun selectVideo(uri: Uri?) {
         _selectedVideoUri.value = uri
         _extractedFrames.value = 0
+        _processProgress.value = 0f
         _statusMessage.value = null
     }
 
@@ -175,26 +196,148 @@ class VideoPlayerViewModel @Inject constructor(
         _playbackSpeed.value = speed.coerceIn(0.5f, 2.0f)
     }
 
-    fun extractAudioFromVideo() {
-        val uri = _selectedVideoUri.value ?: return
-        viewModelScope.launch {
-            _statusMessage.value = "جاري استخراج المسار الصوتي من الفيديو..."
-            _extractedFrames.value = 0
-            runCatching {
-                audioCaptureManager.captureFromLocalVideo(context, uri).collect {
-                    _extractedFrames.value += 1
-                }
-                _statusMessage.value = "اكتمل استخراج الصوت (${_extractedFrames.value} مقطع 16kHz جاهز لمحرك التعرّف)."
-            }.onFailure { err ->
-                _statusMessage.value = "تعذّر استخراج الصوت: ${err.localizedMessage}"
+    fun setSyncOffsetMs(offsetMs: Long) {
+        _syncOffsetMs.value = offsetMs.coerceIn(-5000L, 5000L)
+    }
+
+    fun setDisplayMode(mode: SubtitleDisplayMode) {
+        _displayMode.value = mode
+    }
+
+    private fun resolveSherpaDir(sourceLang: String): File {
+        val candidates = listOf(
+            if (sourceLang == "ar") File(context.filesDir, "models/sherpa_whisper_tiny_multi")
+            else File(context.filesDir, "models/sherpa_en_streaming"),
+            File(context.filesDir, "models/sherpa_en_streaming"),
+            File(context.filesDir, "models/sherpa_whisper_tiny_multi"),
+            File(context.filesDir, "models/sherpa/$sourceLang")
+        )
+        return candidates.firstOrNull { dir ->
+            dir.exists() && dir.walkTopDown().any {
+                it.isFile && (it.name.endsWith(".onnx") || it.name.endsWith(".bin"))
             }
+        } ?: File(context.filesDir, "models/sherpa/$sourceLang")
+    }
+
+    /**
+     * Look-ahead Pre-Translation: extracts audio from the local video, runs offline Sherpa-ONNX
+     * + ML Kit translation ahead of playback so every subtitle appears at the exact spoken second.
+     */
+    fun preTranslateVideo() {
+        val uri = _selectedVideoUri.value ?: return
+        if (_isProcessing.value) return
+        viewModelScope.launch {
+            _isProcessing.value = true
+            _processProgress.value = 0f
+            _extractedFrames.value = 0
+            _statusMessage.value = "جاري تحليل صوت الفيديو مسبقاً (المزامنة المسبقة)..."
+            val prefs = settingsDataStore.preferencesFlow.first()
+            val dsp = NativeAudioProcessor(16_000).apply {
+                configure(prefs.micGain, prefs.noiseGateThreshold, prefs.highPassEnabled)
+            }
+            val vad = VoiceActivityDetector()
+            val asr = SherpaOnnxEngine()
+            val loaded = asr.loadModel(resolveSherpaDir(prefs.sourceLang), prefs.sourceLang)
+            if (!loaded) {
+                _statusMessage.value = "محرك Sherpa-ONNX غير جاهز بعد للترجمة المسبقة. يمكنك استيراد ملف SRT/VTT وترجمته فوراً أوفلاين!"
+                _isProcessing.value = false
+                return@launch
+            }
+            val outCues = mutableListOf<SubtitleCue>()
+            runCatching {
+                audioCaptureManager.captureFromLocalVideo(context, uri).collect { chunk ->
+                    _extractedFrames.value += 1
+                    val processed = dsp.processFrame(chunk.pcm16)
+                    val speech = vad.update(processed.isSpeechLikely)
+                    when (val res = asr.acceptAudioFrame(processed.normalizedSamples, chunk.timestampMs, speech)) {
+                        is RecognitionResult.Final -> {
+                            val translated = translationCoordinator.translate(
+                                text = res.text,
+                                sourceLang = if (prefs.sourceLang == "auto") res.detectedLang else prefs.sourceLang,
+                                targetLang = prefs.targetLang,
+                                preferredEngine = prefs.translationEngine,
+                                proxyUrl = prefs.onlineProxyUrl
+                            )
+                            val cue = SubtitleCue(
+                                startMs = res.startMs,
+                                endMs = res.endMs.coerceAtLeast(res.startMs + 800L),
+                                originalText = res.text,
+                                translatedText = translated.text,
+                                sourceLang = res.detectedLang,
+                                targetLang = prefs.targetLang,
+                                isPartial = false,
+                                confidence = res.confidence,
+                                translationStatus = translated.status
+                            )
+                            outCues.add(cue)
+                            _generatedCues.value = outCues.toList()
+                            _statusMessage.value = "جاري الترجمة المسبقة: ${outCues.size} جملة جاهزة..."
+                        }
+                        else -> Unit
+                    }
+                }
+                _processProgress.value = 1f
+                _statusMessage.value = "اكتملت المزامنة المسبقة ✓ (${outCues.size} جملة متزامنة مع توقيت الفيديو بالضبط!)."
+            }.onFailure { err ->
+                _statusMessage.value = "تعذّرت الترجمة المسبقة: ${err.localizedMessage}"
+            }
+            asr.release()
+            _isProcessing.value = false
+        }
+    }
+
+    /**
+     * Imports an external .SRT or .VTT subtitle file and translates all cues offline via ML Kit.
+     */
+    fun importSubtitleFile(uri: Uri) {
+        if (_isProcessing.value) return
+        viewModelScope.launch {
+            _isProcessing.value = true
+            _processProgress.value = 0f
+            _statusMessage.value = "جاري قراءة ملف الترجمة وترجمته أوفلاين..."
+            runCatching {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: error("تعذر فتح ملف الترجمة.")
+                val prefs = settingsDataStore.preferencesFlow.first()
+                val src = if (prefs.sourceLang == "auto") "en" else prefs.sourceLang
+                val parsed = SubtitleImporter.parse(raw, src, prefs.targetLang)
+                if (parsed.isEmpty()) {
+                    _statusMessage.value = "لم يتم العثور على جمل صالحة داخل ملف الترجمة."
+                    return@runCatching
+                }
+                val translatedList = mutableListOf<SubtitleCue>()
+                parsed.forEachIndexed { idx, cue ->
+                    val out = translationCoordinator.translate(
+                        text = cue.originalText,
+                        sourceLang = src,
+                        targetLang = prefs.targetLang,
+                        preferredEngine = prefs.translationEngine,
+                        proxyUrl = prefs.onlineProxyUrl
+                    )
+                    translatedList.add(
+                        cue.copy(
+                            translatedText = out.text,
+                            translationStatus = out.status
+                        )
+                    )
+                    _processProgress.value = (idx + 1).toFloat() / parsed.size.toFloat()
+                    if ((idx + 1) % 5 == 0 || idx == parsed.lastIndex) {
+                        _generatedCues.value = translatedList.toList()
+                        _statusMessage.value = "جاري ترجمة الملف: ⁦${idx + 1} / ${parsed.size}⁩"
+                    }
+                }
+                _statusMessage.value = "تم استيراد وترجمة ${translatedList.size} جملة بنجاح ✓"
+            }.onFailure { err ->
+                _statusMessage.value = "فشل استيراد الملف: ${err.localizedMessage}"
+            }
+            _isProcessing.value = false
         }
     }
 
     fun exportToFile(format: ExportFormat, onReady: (File) -> Unit) {
         viewModelScope.launch {
             val prefs = settingsDataStore.preferencesFlow.first()
-            val content = SubtitleExporter.export(_generatedCues.value, format, prefs.subtitleStyle.displayMode)
+            val content = SubtitleExporter.export(_generatedCues.value, format, _displayMode.value)
             val dir = File(context.cacheDir, "exports").apply { mkdirs() }
             val file = File(dir, "sublivo_export_${System.currentTimeMillis()}.${format.extension}")
             file.writeText(content, Charsets.UTF_8)
@@ -218,7 +361,7 @@ class VideoPlayerViewModel @Inject constructor(
                 processingMode = prefs.processingMode.name
             )
             _generatedCues.value.forEach { sessionRepository.appendCue(sid, it) }
-            _statusMessage.value = "تم حفظ الجلسة بنجاح."
+            _statusMessage.value = "تم حفظ الجلسة بنجاح في السجل ✓"
         }
     }
 }
