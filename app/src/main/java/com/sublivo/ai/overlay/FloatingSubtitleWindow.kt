@@ -756,8 +756,12 @@ class FloatingSubtitleWindow(
 
             if (transText != lastTransText) {
                 lastTransText = transText
-                tvTrans.alpha = 0.28f
-                tvTrans.animate().alpha(1f).setDuration(130).start()
+                if (cue?.isPartial == false) {
+                    tvTrans.alpha = 0.72f
+                    tvTrans.animate().alpha(1f).setDuration(110).start()
+                } else {
+                    tvTrans.alpha = 1f
+                }
             }
 
             when (style.displayMode) {

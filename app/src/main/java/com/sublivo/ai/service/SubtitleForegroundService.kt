@@ -150,65 +150,41 @@ class SubtitleForegroundService : LifecycleService() {
         }
     }
 
-    private var partialSegmentOffset = 0
     private var sentenceTurnCounter = 0L
-
-    /**
-     * Extracts only the active sentence from a long continuous recognizer stream so
-     * finished sentences close cleanly and the next sentence starts fresh immediately.
-     */
-    private fun extractActiveSentence(rawPartial: String): String {
-        val clean = rawPartial.trim()
-        if (clean.length < partialSegmentOffset) {
-            partialSegmentOffset = 0
-        }
-        var active = clean.substring(partialSegmentOffset.coerceAtMost(clean.length)).trim()
-        // If recognizer inserted sentence-ending punctuation followed by new speech, advance cleanly
-        val punctIdx = active.lastIndexOfAny(charArrayOf('.', '?', '!', '؟'))
-        if (punctIdx in 4 until (active.length - 4)) {
-            val nextPart = active.substring(punctIdx + 1).trim()
-            if (nextPart.isNotEmpty()) {
-                partialSegmentOffset = clean.length - nextPart.length
-                sentenceTurnCounter++
-                active = nextPart
-            }
-        }
-        // Keep fast continuous speech crisp: start a new sentence after ~14 words at a word boundary
-        val words = active.split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (words.size > 14) {
-            val keep = words.takeLast(8).joinToString(" ")
-            val idx = clean.lastIndexOf(keep)
-            if (idx >= 0) {
-                partialSegmentOffset = idx
-                sentenceTurnCounter++
-                active = keep
-            }
-        }
-        return active.ifBlank { clean }
-    }
+    @Volatile private var cachedPrefs: com.sublivo.ai.data.local.UserPreferences? = null
+    private var prefsObserverJob: Job? = null
 
     private fun startAndroidSpeechRecognizer(prefs: com.sublivo.ai.data.local.UserPreferences) {
-        partialSegmentOffset = 0
+        cachedPrefs = prefs
+        prefsObserverJob?.cancel()
+        prefsObserverJob = lifecycleScope.launch {
+            settingsDataStore.preferencesFlow.collect { updated ->
+                val prevLang = cachedPrefs?.sourceLang
+                cachedPrefs = updated
+                if (prevLang != null && prevLang != updated.sourceLang) {
+                    androidSpeechEngine?.updateLanguage(updated.sourceLang)
+                }
+            }
+        }
         audioSessionManager.updateMetrics(-48f, false)
         val engine = AndroidSpeechEngine(
             context = applicationContext,
             onPartial = { partialText ->
-                audioSessionManager.updateMetrics(-24f, true)
                 _engineNotice.value = null
                 overlayController.updateNotice(null)
-                val activeText = extractActiveSentence(partialText)
                 val now = System.currentTimeMillis()
-                // Fast ~135ms live partial throttle for moment-by-moment Arabic subtitles
-                if (now - lastPartialTranslateMs >= 135L) {
+                // Never cancel an in-flight ML Kit translation every 135ms; wait until ready (~220ms min)
+                val jobActive = partialTranslateJob?.isActive == true
+                if (!jobActive && now - lastPartialTranslateMs >= 220L) {
                     lastPartialTranslateMs = now
-                    partialTranslateJob?.cancel()
                     val turnId = sentenceTurnCounter
                     partialTranslateJob = lifecycleScope.launch {
-                        val latestPrefs = settingsDataStore.preferencesFlow.first()
+                        val latestPrefs = cachedPrefs ?: settingsDataStore.preferencesFlow.first()
                         val src = if (latestPrefs.sourceLang == "auto") "en" else latestPrefs.sourceLang
+                        // Pass FULL sentence context to ML Kit so Arabic accuracy stays crisp & complete
                         val translated = runCatching {
                             translationCoordinator.translate(
-                                text = activeText,
+                                text = partialText,
                                 sourceLang = src,
                                 targetLang = latestPrefs.targetLang,
                                 preferredEngine = latestPrefs.translationEngine,
@@ -218,13 +194,13 @@ class SubtitleForegroundService : LifecycleService() {
                         val cue = SubtitleCue(
                             id = turnId,
                             startMs = now,
-                            endMs = now + 1800L,
-                            originalText = activeText,
-                            translatedText = translated?.text?.ifBlank { activeText } ?: activeText,
+                            endMs = now + 2000L,
+                            originalText = partialText,
+                            translatedText = translated?.text?.ifBlank { partialText } ?: partialText,
                             sourceLang = src,
                             targetLang = latestPrefs.targetLang,
                             isPartial = true,
-                            confidence = 0.86f,
+                            confidence = 0.90f,
                             translationStatus = translated?.status ?: TranslationStatus.OFFLINE_USED
                         )
                         overlayController.updateCue(cue)
@@ -233,16 +209,12 @@ class SubtitleForegroundService : LifecycleService() {
             },
             onFinal = { finalText, detectedLang ->
                 partialTranslateJob?.cancel()
-                val tailText = if (partialSegmentOffset > 0 && partialSegmentOffset < finalText.length) {
-                    finalText.substring(partialSegmentOffset).trim().ifBlank { finalText }
-                } else finalText
-                partialSegmentOffset = 0
                 val completedTurnId = ++sentenceTurnCounter
                 audioSessionManager.updateMetrics(-20f, true)
                 lifecycleScope.launch {
-                    val latestPrefs = settingsDataStore.preferencesFlow.first()
+                    val latestPrefs = cachedPrefs ?: settingsDataStore.preferencesFlow.first()
                     val translated = translationCoordinator.translate(
-                        text = tailText,
+                        text = finalText,
                         sourceLang = if (latestPrefs.sourceLang == "auto") detectedLang else latestPrefs.sourceLang,
                         targetLang = latestPrefs.targetLang,
                         preferredEngine = latestPrefs.translationEngine,
@@ -253,12 +225,12 @@ class SubtitleForegroundService : LifecycleService() {
                         id = completedTurnId,
                         startMs = now + latestPrefs.syncDelayMs,
                         endMs = now + 3500L + latestPrefs.syncDelayMs,
-                        originalText = tailText,
+                        originalText = finalText,
                         translatedText = translated.text,
                         sourceLang = detectedLang,
                         targetLang = latestPrefs.targetLang,
                         isPartial = false,
-                        confidence = 0.92f,
+                        confidence = 0.95f,
                         translationStatus = translated.status
                     )
                     _liveCues.value = (_liveCues.value + cue).takeLast(120)
@@ -270,6 +242,9 @@ class SubtitleForegroundService : LifecycleService() {
             onErrorMessage = { msg ->
                 _engineNotice.value = msg
                 overlayController.updateNotice(msg)
+            },
+            onAudioLevel = { dbfs ->
+                audioSessionManager.updateMetrics(dbfs, dbfs > -46f)
             }
         )
         androidSpeechEngine = engine
